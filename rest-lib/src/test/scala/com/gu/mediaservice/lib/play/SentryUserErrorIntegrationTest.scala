@@ -67,6 +67,9 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
     super.afterAll()
   }
 
+  private val instances = KindeAuthenticationProvider.instancesTypedKey -> Seq("localhost")
+  private val instanceAttributes = TypedMap(instances)
+
   private def authentication(): Authentication = {
     val userProvider = mock(classOf[UserAuthenticationProvider])
     val apiProvider = mock(classOf[MachineAuthenticationProvider])
@@ -77,7 +80,7 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
       if (request.headers.get("X-Test-Machine").isDefined)
         Authenticated(MachinePrincipal(
           ApiAccessor("machine-name", Internal),
-          TypedMap(ApiKeyAuthenticationProvider.ApiKeyHeader -> ("X-Gu-Media-Key" -> "secret"))
+          TypedMap(ApiKeyAuthenticationProvider.ApiKeyHeader -> ("X-Gu-Media-Key" -> "secret"), instances)
         ))
       else NotAuthenticated
     }
@@ -85,14 +88,14 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
       val request = invocation.getArgument[RequestHeader](0)
       request.headers.get("X-Test-User") match {
         case Some("before-authentication-error") => throw new IllegalStateException("authentication failed")
-        case Some("grace@example.com") => GracePeriod(UserPrincipal("Test", "User", "grace@example.com"))
-        case Some(email) => Authenticated(UserPrincipal("Test", "User", email))
+        case Some("grace@example.com") => GracePeriod(UserPrincipal("Test", "User", "grace@example.com", instanceAttributes))
+        case Some(email) => Authenticated(UserPrincipal("Test", "User", email, instanceAttributes))
         case None => NotAuthenticated
       }
     }
     when(innerProvider.authenticateRequest(any(classOf[RequestHeader]))).thenAnswer { invocation =>
       val request = invocation.getArgument[RequestHeader](0)
-      if (request.headers.get("X-Test-Inner-Service").isDefined) Authenticated(InnerServicePrincipal("media-api"))
+      if (request.headers.get("X-Test-Inner-Service").isDefined) Authenticated(InnerServicePrincipal("media-api", instanceAttributes))
       else NotAuthenticated
     }
     new Authentication(
