@@ -22,6 +22,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatestplus.mockito.MockitoSugar
 import play.api.inject.ApplicationLifecycle
 import play.api.libs.crypto.CookieSigner
+import play.api.libs.typedmap.TypedMap
 import play.api.libs.ws.WSRequest
 import play.api.mvc.RequestHeader
 import play.api.test.FakeRequest
@@ -53,7 +54,7 @@ class DerivativeUploadAuthTest extends AnyFunSuite with Matchers with MockitoSug
 
     val userProvider = new UserAuthenticationProvider {
       override def authenticateRequest(request: RequestHeader): AuthenticationStatus =
-        Authenticated(UserPrincipal("Test", "User", "test@example.com"))
+        Authenticated(UserPrincipal("Test", "User", "test@example.com", TypedMap(KindeAuthenticationProvider.instancesTypedKey -> Seq("localhost"))))
       override def sendForAuthentication: Option[RequestHeader => Future[play.api.mvc.Result]] = None
       override def sendForAuthenticationCallback: Option[(RequestHeader, Option[AuthenticationProvider.RedirectUri]) => Future[play.api.mvc.Result]] = None
       override def flushToken: Option[(RequestHeader, play.api.mvc.Result) => play.api.mvc.Result] = None
