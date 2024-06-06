@@ -8,7 +8,7 @@ import io.sentry.{Sentry, SentryEvent}
 import io.sentry.transport.NoOpTransport
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.stream.Materializer
-import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.{any, anyString}
 import org.mockito.Mockito.{mock, when}
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 import org.scalatest.concurrent.ScalaFutures
@@ -17,6 +17,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{Millis, Seconds, Span}
 import play.api.http.{DefaultHttpRequestHandler, HttpConfiguration, HttpRequestHandler}
 import play.api.libs.typedmap.TypedMap
+import play.api.libs.ws.{WSClient, WSRequest, WSResponse}
 import play.api.mvc.{EssentialAction, Handler, PlayBodyParsers, RequestHeader, Result, Results}
 import play.api.routing.{HandlerDef, Router}
 import play.api.test.FakeRequest
@@ -67,20 +68,32 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
     super.afterAll()
   }
 
-  private val instances = KindeAuthenticationProvider.instancesTypedKey -> Seq("localhost")
-  private val instanceAttributes = TypedMap(instances)
+  // Authentication calls the landing service for the user's instances; answer with the FakeRequest's "localhost" instance
+  private def instancesWsClient(): WSClient = {
+    val instancesResponse = mock(classOf[WSResponse])
+    when(instancesResponse.status).thenReturn(200)
+    when(instancesResponse.body).thenReturn("""[{"id":"localhost"}]""")
+    val instancesRequest = mock(classOf[WSRequest])
+    when(instancesRequest.addHttpHeaders(any())).thenReturn(instancesRequest)
+    when(instancesRequest.get()).thenReturn(Future.successful(instancesResponse))
+    val client = mock(classOf[WSClient])
+    when(client.url(anyString())).thenReturn(instancesRequest)
+    client
+  }
 
   private def authentication(): Authentication = {
     val userProvider = mock(classOf[UserAuthenticationProvider])
     val apiProvider = mock(classOf[MachineAuthenticationProvider])
     val innerProvider = mock(classOf[InnerServiceAuthenticationProvider])
     when(userProvider.loginLink).thenReturn(DisableLoginLink)
+    when(userProvider.onBehalfOf(any(classOf[Authentication.Principal]))).thenReturn(Right(identity[WSRequest] _))
+    when(apiProvider.onBehalfOf(any(classOf[Authentication.Principal]))).thenReturn(Right(identity[WSRequest] _))
     when(apiProvider.authenticateRequest(any(classOf[RequestHeader]))).thenAnswer { invocation =>
       val request = invocation.getArgument[RequestHeader](0)
       if (request.headers.get("X-Test-Machine").isDefined)
         Authenticated(MachinePrincipal(
           ApiAccessor("machine-name", Internal),
-          TypedMap(ApiKeyAuthenticationProvider.ApiKeyHeader -> ("X-Gu-Media-Key" -> "secret"), instances)
+          TypedMap(ApiKeyAuthenticationProvider.ApiKeyHeader -> ("X-Gu-Media-Key" -> "secret"))
         ))
       else NotAuthenticated
     }
@@ -88,18 +101,19 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
       val request = invocation.getArgument[RequestHeader](0)
       request.headers.get("X-Test-User") match {
         case Some("before-authentication-error") => throw new IllegalStateException("authentication failed")
-        case Some("grace@example.com") => GracePeriod(UserPrincipal("Test", "User", "grace@example.com", instanceAttributes))
-        case Some(email) => Authenticated(UserPrincipal("Test", "User", email, instanceAttributes))
+        case Some("grace@example.com") => GracePeriod(UserPrincipal("Test", "User", "grace@example.com"))
+        case Some(email) => Authenticated(UserPrincipal("Test", "User", email))
         case None => NotAuthenticated
       }
     }
     when(innerProvider.authenticateRequest(any(classOf[RequestHeader]))).thenAnswer { invocation =>
       val request = invocation.getArgument[RequestHeader](0)
-      if (request.headers.get("X-Test-Inner-Service").isDefined) Authenticated(InnerServicePrincipal("media-api", instanceAttributes))
+      if (request.headers.get("X-Test-Inner-Service").isDefined) Authenticated(InnerServicePrincipal("media-api"))
       else NotAuthenticated
     }
     new Authentication(
       mock(classOf[CommonConfig]), AuthenticationProviders(userProvider, apiProvider, innerProvider),
+      instancesWsClient(),
       PlayBodyParsers().default, ec
     )
   }
