@@ -13,12 +13,15 @@ import org.joda.time.{DateTime, DateTimeZone}
 import org.scalatest.freespec.AsyncFreeSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.{BeforeAndAfterAll, EitherValues}
+import org.mockito.ArgumentMatchers.{any, anyString}
+import org.mockito.Mockito.when
+import org.scalatestplus.mockito.MockitoSugar.mock
 import play.api.http.Status
 import play.api.inject.ApplicationLifecycle
 import play.api.libs.crypto.CookieSigner
 import play.api.libs.json.{Format, Json}
 import play.api.libs.typedmap.{TypedKey, TypedMap}
-import play.api.libs.ws.{DefaultWSCookie, WSRequest}
+import play.api.libs.ws.{DefaultWSCookie, WSClient, WSRequest, WSResponse}
 import play.api.mvc._
 import play.api.test.Helpers.defaultAwaitTimeout
 import play.api.test.{FakeRequest, Helpers, WsTestClient}
@@ -39,12 +42,10 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
     override def sign(message: String): String = "signature"
   }
 
-  private val instanceAttributes = TypedMap(KindeAuthenticationProvider.instancesTypedKey -> Seq("localhost"))
-
   private val COOKIE_NAME = "TestGridAuth"
   private val HEADER_NAME = "X-TestMachine-Auth"
   private case class AuthToken(firstName: String, lastName: String, email: String, expired: Boolean, veryExpired: Boolean) {
-    def user: UserPrincipal = UserPrincipal(firstName, lastName, email, instanceAttributes)
+    def user: UserPrincipal = UserPrincipal(firstName, lastName, email)
   }
   private implicit val cookieFormats: Format[AuthToken] = Json.format[AuthToken]
   private def makeCookie(firstName: String = "Test", lastName: String = "User", email: String = "test@user", expired: Boolean = false, veryExpired: Boolean = false): Cookie = {
@@ -54,6 +55,19 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
   }
   private def parseCookie(cookie: Cookie): Option[AuthToken] = {
     Try(Json.parse(cookie.value)).toOption.flatMap(_.asOpt[AuthToken])
+  }
+
+  // Authentication calls the landing service for the user's instances; answer with the FakeRequest's "localhost" instance
+  private val wsClient = {
+    val instancesResponse = mock[WSResponse]
+    when(instancesResponse.status).thenReturn(200)
+    when(instancesResponse.body).thenReturn("""[{"id":"localhost"}]""")
+    val instancesRequest = mock[WSRequest]
+    when(instancesRequest.addHttpHeaders(any())).thenReturn(instancesRequest)
+    when(instancesRequest.get()).thenReturn(Future.successful(instancesResponse))
+    val client = mock[WSClient]
+    when(client.url(anyString())).thenReturn(instancesRequest)
+    client
   }
 
   def makeAuthenticationInstance(testProviders: AuthenticationProviders): Authentication = {
@@ -69,6 +83,7 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
     new Authentication(
       config = config,
       providers = testProviders,
+      wsClient,
       parser = PlayBodyParsers().default,
       executionContext = global
     )
@@ -98,18 +113,18 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
         override def flushToken: Option[(RequestHeader, Result) => Result] = Some({(_: RequestHeader, result: Result) =>
           result.discardingCookies(DiscardingCookie(COOKIE_NAME))
         })
-        override def onBehalfOf(request: Authentication.Principal): Either[String, WSRequest => WSRequest] = ???
+        override def onBehalfOf(request: Authentication.Principal): Either[String, WSRequest => WSRequest] = Right(identity)
       },
       new MachineAuthenticationProvider {
         override def authenticateRequest(request: RequestHeader): ApiAuthenticationStatus = {
           request.headers.get(HEADER_NAME) match {
             case None => NotAuthenticated
             case Some(key) if key.startsWith("key-") && key.endsWith("-blocked") => NotAuthorised(s"$key is blocked")
-            case Some(key) if key.startsWith("key-") => Authenticated(MachinePrincipal(ApiAccessor(key, Internal), instanceAttributes))
+            case Some(key) if key.startsWith("key-") => Authenticated(MachinePrincipal(ApiAccessor(key, Internal)))
             case Some(_) => Invalid("Key doesn't start with 'key-'")
           }
         }
-        override def onBehalfOf(request: Authentication.Principal): Either[String, WSRequest => WSRequest] = ???
+        override def onBehalfOf(request: Authentication.Principal): Either[String, WSRequest => WSRequest] = Right(identity)
       },
       new InnerServiceAuthenticationProvider(signer, serviceName = "tests")
     )
@@ -258,12 +273,12 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
     "should return user when valid" in {
       val request = FakeRequest().withCookies(makeCookie())
       val authStatus = auth.authenticationStatus(request, gracePeriodCountsAsAuthenticated = true)
-      authStatus.value shouldBe UserPrincipal("Test", "User", "test@user", instanceAttributes)
+      authStatus.value shouldBe UserPrincipal("Test", "User", "test@user")
     }
     "should return user when expired but in grace period" in {
       val request = FakeRequest().withCookies(makeCookie(expired = true))
       val authStatus = auth.authenticationStatus(request, gracePeriodCountsAsAuthenticated = true)
-      authStatus.value shouldBe UserPrincipal("Test", "User", "test@user", instanceAttributes)
+      authStatus.value shouldBe UserPrincipal("Test", "User", "test@user")
     }
     "should return expired when in grace period but authenticatedInGracePeriod is false" in {
       val request = FakeRequest().withCookies(makeCookie(expired = true))
@@ -292,7 +307,7 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
     "should authenticate with an API key" in {
       val request = FakeRequest().withHeaders(HEADER_NAME -> "key-client")
       val authStatus = auth.authenticationStatus(request, gracePeriodCountsAsAuthenticated = true)
-      authStatus.value shouldBe MachinePrincipal(ApiAccessor("key-client", Internal), instanceAttributes)
+      authStatus.value shouldBe MachinePrincipal(ApiAccessor("key-client", Internal))
     }
     "should return unauthorised when the API key is garbage" in {
       val request = FakeRequest().withHeaders(HEADER_NAME -> "garbage")
@@ -313,7 +328,7 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
     "should prioritise machine authentication over user authentication" in {
       val request = FakeRequest().withCookies(makeCookie()).withHeaders(HEADER_NAME -> "key-client")
       val authStatus = auth.authenticationStatus(request, gracePeriodCountsAsAuthenticated = true)
-      authStatus.value shouldBe MachinePrincipal(ApiAccessor("key-client", Internal), instanceAttributes)
+      authStatus.value shouldBe MachinePrincipal(ApiAccessor("key-client", Internal))
     }
   }
 
