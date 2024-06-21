@@ -111,8 +111,10 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
       if (request.headers.get("X-Test-Inner-Service").isDefined) Authenticated(InnerServicePrincipal("media-api"))
       else NotAuthenticated
     }
+    val config = mock(classOf[CommonConfig])
+    when(config.myInstancesEndpoint).thenReturn("http://landing.test/instances/my")
     new Authentication(
-      mock(classOf[CommonConfig]), AuthenticationProviders(userProvider, apiProvider, innerProvider),
+      config, AuthenticationProviders(userProvider, apiProvider, innerProvider),
       instancesWsClient(),
       PlayBodyParsers().default, ec
     )
