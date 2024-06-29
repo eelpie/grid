@@ -65,7 +65,7 @@ class UsageTablePersistenceTest extends AnyFunSuite with Matchers with MockitoSu
     verify(enhancedTable).query(request.capture())
     val condition = request.getValue.queryConditional().expression(table.tableSchema, TableMetadata.primaryIndexName())
     condition.expression() should include("grouping")
-    condition.expressionValues().asScala.values.map(_.s()).toSet should contain("group-1")
+    condition.expressionValues().asScala.values.map(_.s()).toSet should contain("an-instance/group-1")
   }
 
   test("create, update, and remove return converted attributes and send the full update request") {
@@ -116,7 +116,7 @@ class UsageTablePersistenceTest extends AnyFunSuite with Matchers with MockitoSu
       request.tableName() shouldBe "usage-records"
       request.returnValues() shouldBe ReturnValue.ALL_NEW
       request.key().asScala.map { case (key, value) => key -> value.s() }.toMap shouldBe Map(
-        "grouping" -> "group-1",
+        "grouping" -> "an-instance/group-1",
         "usage_id" -> "usage-1"
       )
     }
