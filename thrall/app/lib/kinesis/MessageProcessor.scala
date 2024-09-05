@@ -193,6 +193,7 @@ class MessageProcessor(
         store.deleteThumbnail(message.id, instance),
         store.deletePNG(message.id, instance)
       ))
+      _ = metadataEditorNotifications.publishImageDeletion(message.id, instance)
       _ <- es.forceDeleteImage(message.id)
     } yield ()).recover {
       case ImageNotDeletable =>
