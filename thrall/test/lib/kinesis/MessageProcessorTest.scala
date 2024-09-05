@@ -27,7 +27,8 @@ class MessageProcessorTest extends AnyFunSpec with Matchers with ScalaFutures wi
   private class Fixture {
     val es: ElasticSearch = mock[ElasticSearch]
     val store: ThrallStore = mock[ThrallStore]
-    val processor = new MessageProcessor(es, store, mock[MetadataEditorNotifications], mock[GridClient], mock[Authentication])
+    val notifications: MetadataEditorNotifications = mock[MetadataEditorNotifications]
+    val processor = new MessageProcessor(es, store, notifications, mock[GridClient], mock[Authentication])
   }
 
   describe("syndication updates") {
@@ -78,7 +79,9 @@ class MessageProcessorTest extends AnyFunSpec with Matchers with ScalaFutures wi
       original.success(())
       thumbnail.success(())
       verify(f.es, never()).forceDeleteImage(any[String])(any[ExecutionContext], any[LogMarker], any[Instance])
+      verify(f.notifications, never()).publishImageDeletion(any[String], any[Instance])(any[ExecutionContext])
       png.success(())
+      verify(f.notifications).publishImageDeletion(image.id, instance)(ec)
       result.isCompleted shouldBe false
       esDelete.success(ElasticSearchDeleteResponse())
       result.futureValue
@@ -93,6 +96,7 @@ class MessageProcessorTest extends AnyFunSpec with Matchers with ScalaFutures wi
       when(f.store.deletePNG(any[String], any[Instance])(any[LogMarker])).thenReturn(Future.successful(()))
 
       f.processor.process(DeleteImageMessage(image.id, DateTime.now, instance), marker).failed.futureValue shouldBe failure
+      verify(f.notifications, never()).publishImageDeletion(any[String], any[Instance])(any[ExecutionContext])
       verify(f.es, never()).forceDeleteImage(any[String])(any[ExecutionContext], any[LogMarker], any[Instance])
     }
 
@@ -106,6 +110,7 @@ class MessageProcessorTest extends AnyFunSpec with Matchers with ScalaFutures wi
       verify(f.store, never()).deleteOriginal(any[String], any[Instance])(any[LogMarker])
       verify(f.store, never()).deleteThumbnail(any[String], any[Instance])(any[LogMarker])
       verify(f.store, never()).deletePNG(any[String], any[Instance])(any[LogMarker])
+      verify(f.notifications, never()).publishImageDeletion(any[String], any[Instance])(any[ExecutionContext])
       verify(f.es, never()).forceDeleteImage(any[String])(any[ExecutionContext], any[LogMarker], any[Instance]) // TODO assert instance
     }
   }
