@@ -1,12 +1,13 @@
 package com.gu.mediaservice.lib.auth.provider
 import com.gu.mediaservice.lib.auth.Authentication.{MachinePrincipal, Principal}
+import com.gu.mediaservice.lib.auth.provider.ApiKeyAuthenticationProvider.KindeIdKey
 import com.gu.mediaservice.lib.auth.{ApiAccessor, KeyStore}
 import com.gu.mediaservice.lib.config.InstanceForRequest
 import com.gu.mediaservice.lib.logging.GridLogging
 import com.gu.mediaservice.model.Instance
 import com.typesafe.scalalogging.StrictLogging
 import play.api.Configuration
-import play.api.libs.typedmap.{TypedKey, TypedMap}
+import play.api.libs.typedmap.{TypedEntry, TypedKey, TypedMap}
 import play.api.libs.ws.WSRequest
 import play.api.mvc.RequestHeader
 
@@ -14,6 +15,7 @@ import scala.concurrent.{ExecutionContext, Future}
 
 object ApiKeyAuthenticationProvider extends ApiKeyAuthentication {
   val ApiKeyHeader: TypedKey[(String, String)] = TypedKey[(String, String)]("ApiKeyHeader")
+  val KindeIdKey: TypedKey[String] = TypedKey[String]("kinde_id")
 }
 
 class ApiKeyAuthenticationProvider(configuration: Configuration, resources: AuthenticationProviderResources) extends MachineAuthenticationProvider with StrictLogging with GridLogging with InstanceForRequest {
@@ -55,9 +57,11 @@ class ApiKeyAuthenticationProvider(configuration: Configuration, resources: Auth
           case Some(apiKey) =>
             // valid api key
             if (ApiAccessor.hasAccess(apiKey, request, resources.commonConfig.services)) {
+              val kindeIdAttribute = TypedEntry[String](KindeIdKey, apiKey.identity)
+              val attributes = TypedMap(ApiKeyAuthenticationProvider.ApiKeyHeader -> (ApiKeyAuthenticationProvider.apiKeyHeaderName -> key)).updated(kindeIdAttribute)
               // valid api key which has access
               // store the header that was used in the attributes map of the principal for use in onBehalfOf calls
-              val accessor = MachinePrincipal(apiKey, TypedMap(ApiKeyAuthenticationProvider.ApiKeyHeader -> (ApiKeyAuthenticationProvider.apiKeyHeaderName -> key)))
+              val accessor = MachinePrincipal(apiKey, attributes)
               logger.info(apiKeyMarkers(apiKey), s"Using api key with name ${apiKey.identity} and tier ${apiKey.tier}, version: ${apiKey.version}")
               Authenticated(accessor)
             } else {

@@ -45,6 +45,7 @@ class DerivativeUploadAuthTest extends AnyFunSuite with Matchers with MockitoSug
     when(instancesResponse.body).thenReturn("""[{"id":"localhost"}]""")
     val instancesRequest = mock[WSRequest]
     when(instancesRequest.addHttpHeaders(any())).thenReturn(instancesRequest)
+    when(instancesRequest.withQueryStringParameters(any())).thenReturn(instancesRequest)
     when(instancesRequest.get()).thenReturn(Future.successful(instancesResponse))
     val client = mock[WSClient]
     when(client.url(anyString())).thenReturn(instancesRequest)
@@ -67,7 +68,7 @@ class DerivativeUploadAuthTest extends AnyFunSuite with Matchers with MockitoSug
 
     val userProvider = new UserAuthenticationProvider {
       override def authenticateRequest(request: RequestHeader): AuthenticationStatus =
-        Authenticated(UserPrincipal("Test", "User", "test@example.com"))
+        Authenticated(UserPrincipal("Test", "User", "test@example.com", TypedMap(ApiKeyAuthenticationProvider.KindeIdKey -> "test-owner")))
       override def sendForAuthentication: Option[RequestHeader => Future[play.api.mvc.Result]] = None
       override def sendForAuthenticationCallback: Option[(RequestHeader, Option[AuthenticationProvider.RedirectUri]) => Future[play.api.mvc.Result]] = None
       override def flushToken: Option[(RequestHeader, play.api.mvc.Result) => play.api.mvc.Result] = None
