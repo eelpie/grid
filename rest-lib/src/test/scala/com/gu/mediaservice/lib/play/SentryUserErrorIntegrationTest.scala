@@ -75,11 +75,15 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
     when(instancesResponse.body).thenReturn("""[{"id":"localhost"}]""")
     val instancesRequest = mock(classOf[WSRequest])
     when(instancesRequest.addHttpHeaders(any())).thenReturn(instancesRequest)
+    when(instancesRequest.withQueryStringParameters(any())).thenReturn(instancesRequest)
     when(instancesRequest.get()).thenReturn(Future.successful(instancesResponse))
     val client = mock(classOf[WSClient])
     when(client.url(anyString())).thenReturn(instancesRequest)
     client
   }
+
+  // Authentication only looks up instances for principals carrying a Kinde id
+  private val kindeIdAttributes = TypedMap(ApiKeyAuthenticationProvider.KindeIdKey -> "test-owner")
 
   private def authentication(): Authentication = {
     val userProvider = mock(classOf[UserAuthenticationProvider])
@@ -93,7 +97,7 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
       if (request.headers.get("X-Test-Machine").isDefined)
         Authenticated(MachinePrincipal(
           ApiAccessor("machine-name", Internal),
-          TypedMap(ApiKeyAuthenticationProvider.ApiKeyHeader -> ("X-Gu-Media-Key" -> "secret"))
+          kindeIdAttributes.updated(ApiKeyAuthenticationProvider.ApiKeyHeader, "X-Gu-Media-Key" -> "secret")
         ))
       else NotAuthenticated
     }
@@ -101,8 +105,8 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
       val request = invocation.getArgument[RequestHeader](0)
       request.headers.get("X-Test-User") match {
         case Some("before-authentication-error") => throw new IllegalStateException("authentication failed")
-        case Some("grace@example.com") => GracePeriod(UserPrincipal("Test", "User", "grace@example.com"))
-        case Some(email) => Authenticated(UserPrincipal("Test", "User", email))
+        case Some("grace@example.com") => GracePeriod(UserPrincipal("Test", "User", "grace@example.com", kindeIdAttributes))
+        case Some(email) => Authenticated(UserPrincipal("Test", "User", email, kindeIdAttributes))
         case None => NotAuthenticated
       }
     }
