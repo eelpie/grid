@@ -52,6 +52,8 @@ class DerivativeUploadAuthTest extends AnyFunSuite with Matchers with MockitoSug
     client
   }
 
+  private val events = mock[ImageLoaderEvents]
+
   override protected def afterAll(): Unit = {
     Await.result(actorSystem.terminate(), 10.seconds)
     super.afterAll()
@@ -110,6 +112,7 @@ class DerivativeUploadAuthTest extends AnyFunSuite with Matchers with MockitoSug
       mock[GridClient],
       authorisation,
       mock[ImageLoaderMetrics],
+      events,
       wsClient,
       mock[ApplicationLifecycle]
     )(executionContext, materializer)
