@@ -97,7 +97,11 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
       if (request.headers.get("X-Test-Machine").isDefined)
         Authenticated(MachinePrincipal(
           ApiAccessor("machine-name", Internal),
-          kindeIdAttributes.updated(ApiKeyAuthenticationProvider.ApiKeyHeader, "X-Gu-Media-Key" -> "secret")
+          // machine principals are only allowed onto the instance recorded against their API key
+          TypedMap(
+            ApiKeyAuthenticationProvider.ApiKeyInstance -> "localhost",
+            ApiKeyAuthenticationProvider.ApiKeyHeader -> ("X-Gu-Media-Key" -> "secret")
+          )
         ))
       else NotAuthenticated
     }
