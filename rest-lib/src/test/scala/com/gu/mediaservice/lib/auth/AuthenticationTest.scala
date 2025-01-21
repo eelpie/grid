@@ -47,8 +47,10 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
   private case class AuthToken(firstName: String, lastName: String, email: String, expired: Boolean, veryExpired: Boolean) {
     def user: UserPrincipal = UserPrincipal(firstName, lastName, email, kindeIdAttributes)
   }
-  // Authentication only looks up instances for principals carrying a Kinde id; share one map so principals compare equal
+  // User principals are checked by looking up the Kinde id's instances; share one map so principals compare equal
   private val kindeIdAttributes = TypedMap(ApiKeyAuthenticationProvider.KindeIdKey -> "test-owner")
+  // Machine principals are only allowed onto the instance recorded against their API key (FakeRequest is "localhost")
+  private val apiKeyInstanceAttributes = TypedMap(ApiKeyAuthenticationProvider.ApiKeyInstance -> "localhost")
   private implicit val cookieFormats: Format[AuthToken] = Json.format[AuthToken]
   private def makeCookie(firstName: String = "Test", lastName: String = "User", email: String = "test@user", expired: Boolean = false, veryExpired: Boolean = false): Cookie = {
     val data = AuthToken(firstName, lastName, email, expired, veryExpired)
@@ -123,7 +125,7 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
           request.headers.get(HEADER_NAME) match {
             case None => NotAuthenticated
             case Some(key) if key.startsWith("key-") && key.endsWith("-blocked") => NotAuthorised(s"$key is blocked")
-            case Some(key) if key.startsWith("key-") => Authenticated(MachinePrincipal(ApiAccessor(key, Internal), kindeIdAttributes))
+            case Some(key) if key.startsWith("key-") => Authenticated(MachinePrincipal(ApiAccessor(key, Internal), apiKeyInstanceAttributes))
             case Some(_) => Invalid("Key doesn't start with 'key-'")
           }
         }
@@ -310,7 +312,7 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
     "should authenticate with an API key" in {
       val request = FakeRequest().withHeaders(HEADER_NAME -> "key-client")
       val authStatus = auth.authenticationStatus(request, gracePeriodCountsAsAuthenticated = true)
-      authStatus.value shouldBe MachinePrincipal(ApiAccessor("key-client", Internal), kindeIdAttributes)
+      authStatus.value shouldBe MachinePrincipal(ApiAccessor("key-client", Internal), apiKeyInstanceAttributes)
     }
     "should return unauthorised when the API key is garbage" in {
       val request = FakeRequest().withHeaders(HEADER_NAME -> "garbage")
@@ -331,7 +333,7 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
     "should prioritise machine authentication over user authentication" in {
       val request = FakeRequest().withCookies(makeCookie()).withHeaders(HEADER_NAME -> "key-client")
       val authStatus = auth.authenticationStatus(request, gracePeriodCountsAsAuthenticated = true)
-      authStatus.value shouldBe MachinePrincipal(ApiAccessor("key-client", Internal), kindeIdAttributes)
+      authStatus.value shouldBe MachinePrincipal(ApiAccessor("key-client", Internal), apiKeyInstanceAttributes)
     }
   }
 
