@@ -1,5 +1,6 @@
 package lib
 
+import com.gu.mediaservice.model.Instance
 import model.{StatusType, UploadStatusRecord}
 import org.scalatest.OptionValues
 import org.scalatest.funspec.AnyFunSpec
@@ -10,7 +11,7 @@ import org.scanamo.query.UniqueKey
 
 class UploadStatusTableTest extends AnyFunSpec with Matchers with OptionValues {
   it("compares the queued transition against the status stored by prepare") {
-    val record = UploadStatusRecord("image", None, "uploader", "2026-01-01T00:00:00Z", None, StatusType.Prepared, None, 0L)
+    val record = UploadStatusRecord("image", None, "uploader", "2026-01-01T00:00:00Z", None, StatusType.Prepared, None, 0L, "an-instance")
     val storedStatus = DynamoFormat[UploadStatusRecord].write(record).asObject.value("status").value
 
     UniqueKey(UploadStatusTable.isPrepared).toDynamoObject("status") shouldBe Some(storedStatus)
