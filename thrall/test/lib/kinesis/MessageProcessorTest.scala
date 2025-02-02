@@ -2,8 +2,9 @@ package lib.kinesis
 
 import com.gu.mediaservice.GridClient
 import com.gu.mediaservice.lib.auth.Authentication
+import com.gu.mediaservice.lib.events.UsageEvents
 import com.gu.mediaservice.lib.logging.{LogMarker, MarkerMap}
-import com.gu.mediaservice.model.{DeleteImageMessage, Instance, NoRights, SyndicationRights, UpdateImageSyndicationMetadataMessage}
+import com.gu.mediaservice.model.{DeleteImageMessage, Instance, NoRights, SyndicationRights, UpdateImageSyndicationMetadataMessage, UsageRights}
 import helpers.Fixtures
 import instances.InstanceMessageSender
 import lib.{MetadataEditorNotifications, ThrallStore}
@@ -28,7 +29,7 @@ class MessageProcessorTest extends AnyFunSpec with Matchers with ScalaFutures wi
     val es: ElasticSearch = mock[ElasticSearch]
     val store: ThrallStore = mock[ThrallStore]
     val notifications: MetadataEditorNotifications = mock[MetadataEditorNotifications]
-    val processor = new MessageProcessor(es, store, notifications, mock[GridClient], mock[Authentication], mock[InstanceMessageSender])
+    val processor = new MessageProcessor(es, store, notifications, mock[GridClient], mock[Authentication], mock[InstanceMessageSender], mock[UsageEvents])
   }
 
   describe("syndication updates") {
