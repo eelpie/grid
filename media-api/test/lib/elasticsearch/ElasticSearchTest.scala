@@ -162,7 +162,9 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
           ImageStorageProps.replacesMediaIdIdentifierKey -> "original-1"
         )
       ).map { case (suffix, identifiers) =>
-        createImageUploadedInThePast(s"persistence-identifier-$suffix").copy(identifiers = identifiers)
+        val image = createImageUploadedInThePast(s"persistence-identifier-$suffix")
+        // Only feed uploads are reapable, so mark these as feed uploads to isolate the persistence check
+        image.copy(identifiers = identifiers, uploadInfo = image.uploadInfo.copy(isFeedUpload = Some(true)))
       }
 
       def expectMatches(queryText: String, expected: Set[String]): Unit = {
