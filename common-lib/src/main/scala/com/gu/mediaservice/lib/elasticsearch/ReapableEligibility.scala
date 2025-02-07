@@ -36,7 +36,7 @@ trait ReapableEligibility extends Provider{
   )
 
   private def isFeedUpload =
-    filters.boolTerm("source.isFeedUpload", value = true)
+    filters.boolTerm("uploadInfo.isFeedUpload", value = true)
 
   def query: Query = filters.and(
     moreThanTwentyDaysOld,
@@ -44,7 +44,10 @@ trait ReapableEligibility extends Provider{
     filters.not(persistedQueries)
   )
 
-  def preview: Query = filters.not(persistedQueries)
+  def preview: Query = filters.and(
+    isFeedUpload,
+    filters.not(persistedQueries)
+  )
 
 }
 
