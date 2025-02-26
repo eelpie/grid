@@ -32,7 +32,7 @@ object S3IngestObject {
 
     S3IngestObject(
       key,
-      uploadedBy = keyParts.head,
+      uploadedBy = uploadedFromPath(keyParts),
       filename = keyParts.last,
       maybeMediaIdFromUiUpload = mediaIdFromUiUpload, // set by the client in upload in manager.js
       uploadTime = new Date(s3Object.response().lastModified().toEpochMilli),
@@ -44,6 +44,16 @@ object S3IngestObject {
       }.toMap,
       isFeedUpload = isFeedUpload
     )
+  }
+
+  def uploadedFromPath(keyParts: Array[String]): String = {
+    val indexOfFeedProviderName = if (keyParts.contains("feeds")) {
+      keyParts.indexOf("feeds") + 1
+    } else {
+      0
+    }
+
+    keyParts(Seq(indexOfFeedProviderName, 0).max)
   }
 }
 
