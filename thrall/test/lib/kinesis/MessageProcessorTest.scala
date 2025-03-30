@@ -2,13 +2,14 @@ package lib.kinesis
 
 import com.gu.mediaservice.GridClient
 import com.gu.mediaservice.lib.auth.Authentication
+import com.gu.mediaservice.lib.aws.ThrallMessageSender
 import com.gu.mediaservice.lib.events.UsageEvents
 import com.gu.mediaservice.lib.logging.{LogMarker, MarkerMap}
-import com.gu.mediaservice.model.{DeleteImageMessage, Instance, NoRights, SyndicationRights, UpdateImageSyndicationMetadataMessage, UsageRights}
+import com.gu.mediaservice.model._
 import helpers.Fixtures
 import instances.InstanceMessageSender
-import lib.{MetadataEditorNotifications, ThrallStore}
 import lib.elasticsearch.{ElasticSearch, ElasticSearchDeleteResponse, ElasticSearchUpdateResponse, ImageNotDeletable}
+import lib.{MetadataEditorNotifications, ThrallStore}
 import org.joda.time.DateTime
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.{never, verify, when}
@@ -29,7 +30,7 @@ class MessageProcessorTest extends AnyFunSpec with Matchers with ScalaFutures wi
     val es: ElasticSearch = mock[ElasticSearch]
     val store: ThrallStore = mock[ThrallStore]
     val notifications: MetadataEditorNotifications = mock[MetadataEditorNotifications]
-    val processor = new MessageProcessor(es, store, notifications, mock[GridClient], mock[Authentication], mock[InstanceMessageSender], mock[UsageEvents])
+    val processor = new MessageProcessor(es, store, notifications, mock[GridClient], mock[Authentication], mock[InstanceMessageSender], mock[UsageEvents], mock[ThrallMessageSender])
   }
 
   describe("syndication updates") {
