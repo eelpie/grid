@@ -3,11 +3,12 @@ package controllers
 import com.gu.mediaservice.GridClient
 import com.gu.mediaservice.lib.auth.Permissions.DeveloperAdmin
 import com.gu.mediaservice.lib.auth.{Authentication, Authorisation, BaseControllerWithLoginRedirects}
-import com.gu.mediaservice.lib.aws.{S3, S3Bucket, ThrallMessageSender}
+import com.gu.mediaservice.lib.aws.{S3, S3Bucket, ThrallMessageSender, UpdateMessage}
 import com.gu.mediaservice.lib.config.{InstanceForRequest, Services}
 import com.gu.mediaservice.lib.elasticsearch.{NotRunning, Running}
 import com.gu.mediaservice.lib.logging.GridLogging
 import com.gu.mediaservice.model.{CompleteMigrationMessage, CreateMigrationIndexMessage, Instance, UpsertFromProjectionMessage}
+import com.gu.mediaservice.syntax.MessageSubjects.ReindexImage
 import lib.elasticsearch.ElasticSearch
 import lib.{MigrationRequest, OptionalFutureRunner, Paging, ThrallStore}
 import org.apache.pekko.actor.ActorSystem
@@ -314,29 +315,17 @@ class ThrallController(
       key.split("/").lastOption
     }
 
-    logger.info(s"Reindexing ${mediaIds.size} images for instance ${instance.id}")
+    logger.info(s"Queuing reindex requests for ${mediaIds.size} images for instance ${instance.id}")
     mediaIds.foreach { mediaId =>
-      Await.result(reindexImage(mediaId), Duration(10, TimeUnit.SECONDS))
+      messageSender.publish(
+        UpdateMessage(
+          subject = ReindexImage,
+          id = Some(mediaId),
+          instance = instance
+        )
+      )
     }
     Ok("ok")
-  }
-
-  private def reindexImage(mediaId: String)(implicit instance: Instance): Future[Boolean] = {
-    logger.info(s"Reindexing from s3 ${instance.id} / $mediaId")
-
-    gridClient.getImageLoaderProjection(mediaId, auth.innerServiceCall).map { maybeImage =>
-      logger.info(s"Projected ${instance.id} / $mediaId to $maybeImage}")
-      maybeImage.exists { image =>
-        val updateMessage = UpsertFromProjectionMessage(image.id, image, DateTime.now, instance = instance)
-        logger.info(s"Publishing projected image as a thrall image message: ${updateMessage.id}")
-        messageSender.publish(updateMessage)
-        true
-      }
-    }.recover {
-      case _: Throwable =>
-        logger.warn(s"Error while reindexing ${instance.id} / $mediaId - Image has not been reindexed!")
-        false
-    }
   }
 
 }
