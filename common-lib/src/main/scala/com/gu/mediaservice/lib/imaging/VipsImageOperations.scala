@@ -253,25 +253,25 @@ class VipsImageOperations extends GridLogging with ImageOperations {
     }
   }
 
-  def getColourModelAndInformation(sourceFile: File, originalMimeType: MimeType)(implicit logMarker: LogMarker): Future[(Option[String], Map[String, String])] = {
-    for {
-      colourModel <- identifyColourModel(sourceFile, originalMimeType)
-      colourModelInformation <- getColorModelInformation(sourceFile)
-    } yield {
-      (colourModel, colourModelInformation)
-    }
-  }
-
-  def identifyColourModel(sourceFile: File, mimeType: MimeType)(implicit logMarker: LogMarker): Future[Option[String]] = {
+  def getColourModelAndInformation(sourceFile: File)(implicit logMarker: LogMarker): Future[(Option[String], Map[String, String])] = {
     Future {
-      val arena = Arena.ofConfined()
+      var colourModel: Option[String] = None
+      var colourModelInformation: Map[String, String] = Map.empty
+
+      val arena = Arena.ofConfined
       try {
         val image = VImage.newFromFile(arena, sourceFile.getAbsolutePath)
 
         val interpretationRawValue = VipsHelper.image_get_interpretation(image.getUnsafeStructAddress)
         // TODO better way to go straight from int to enum?
         val maybeInterpretation = VipsInterpretation.values().toSeq.find(_.getRawValue == interpretationRawValue)
-        maybeInterpretation.flatMap(colourModelFromVipsInterpretation)
+        colourModel = maybeInterpretation.flatMap(colourModelFromVipsInterpretation)
+
+        colourModelInformation = Map {
+          "hasAlpha" -> hasAlpha(image)(arena).toString
+        }
+        (colourModel, colourModelInformation)
+
       } catch {
         case e: Exception =>
           logger.error("Error during identifyColourModel", e)
@@ -303,24 +303,6 @@ class VipsImageOperations extends GridLogging with ImageOperations {
       case VipsInterpretation.INTERPRETATION_scRGB     => Some("RGB")
       case VipsInterpretation.INTERPRETATION_sRGB      => Some("RGB")
       case _ => None
-    }
-  }
-
-  def getColorModelInformation(sourceFile: File)(implicit logMarker: LogMarker): Future[Map[String, String]] = {
-    Future {
-      implicit val arena: Arena = Arena.ofConfined()
-      try {
-        val image = VImage.newFromFile(arena, sourceFile.getAbsolutePath)
-        Map {
-          "hasAlpha" -> hasAlpha(image).toString
-        }
-      } catch {
-        case e: Exception =>
-          logger.error(logMarker, "Error during getColorModelInformation", e)
-          throw e
-      } finally {
-        arena.close()
-      }
     }
   }
 
