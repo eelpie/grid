@@ -76,9 +76,9 @@ class UsageRecorderBridgeTest extends AnyFunSuite with Matchers with MockitoSuga
       .thenReturn(UsageEffectTestSupport.successful[Observable, WithLogMarker[Set[MediaUsage]]](
         WithLogMarker(logMarker, Set.empty[MediaUsage])
       ))
-    when(usageTable.create(mediaUsage)(logMarker))
+    when(usageTable.create(mediaUsage)(logMarker, instance))
       .thenReturn(UsageEffectTestSupport.successful[Observable, play.api.libs.json.JsObject](Json.obj("written" -> true)))
-    when(usageNotice.build(any[String])(any[LogMarker]))
+    when(usageNotice.build(any[String], any[Instance])(any[LogMarker]))
       .thenReturn(UsageEffectTestSupport.successful[Observable, UsageNotice](notice))
 
     val recorder = new UsageRecorder(usageMetrics, usageTable, usageNotice, mock[UsageNotifier])
@@ -95,9 +95,9 @@ class UsageRecorderBridgeTest extends AnyFunSuite with Matchers with MockitoSuga
 
       notification.value shouldBe (notice, instance)
       notification.logMarker shouldBe logMarker
-      verify(usageTable).create(mediaUsage)(logMarker)
+      verify(usageTable).create(mediaUsage)(logMarker, instance)
       verify(usageMetrics, times(1)).incrementUpdated
-      verify(usageNotice).build(eqTo("media-1"))(any[LogMarker])
+      verify(usageNotice).build(eqTo("media-1"), eqTo(instance))(any[LogMarker])
     } finally {
       subscription.unsubscribe()
     }
