@@ -19,6 +19,7 @@ import scala.concurrent.{Await, Future, Promise}
 class UsageNotifierTest extends AnyFunSuite with Matchers with MockitoSugar {
 
   private implicit val logMarker: MarkerMap = MarkerMap("test" -> "usage-notifier")
+  private val instance  = Instance("an-instance")
 
   private val mediaUsage = MediaUsage(
     usageId = UsageId("usage-1"),
@@ -58,10 +59,10 @@ class UsageNotifierTest extends AnyFunSuite with Matchers with MockitoSugar {
   test("build maps image usages to a notice and adds the image id to the log marker") {
     val table = mock[UsageTable]
     val expectedMarker = logMarker + ("image-id" -> "media-1")
-    when(table.queryByImageId("media-1")(expectedMarker)).thenReturn(Future.successful(List(mediaUsage)))
+    when(table.queryByImageId("media-1")(expectedMarker, instance)).thenReturn(Future.successful(List(mediaUsage)))
     val notifier = new UsageNotifier(mock[UsageConfig], table)
 
-    val notice = awaitSingle(notifier.build("media-1"))
+    val notice = awaitSingle(notifier.build("media-1", instance))
 
     notice.mediaId shouldBe "media-1"
     notice.usageJson shouldBe Json.toJson(List(UsageBuilder.build(mediaUsage))).as[JsArray]
@@ -71,9 +72,9 @@ class UsageNotifierTest extends AnyFunSuite with Matchers with MockitoSugar {
     val table = mock[UsageTable]
     val expectedMarker = logMarker + ("image-id" -> "media-1")
     val failure = new IllegalStateException("DynamoDB unavailable")
-    when(table.queryByImageId("media-1")(expectedMarker)).thenReturn(Future.failed(failure))
+    when(table.queryByImageId("media-1")(expectedMarker, instance)).thenReturn(Future.failed(failure))
     val notifier = new UsageNotifier(mock[UsageConfig], table)
 
-    awaitFailure(notifier.build("media-1")) shouldBe failure
+    awaitFailure(notifier.build("media-1", instance)) shouldBe failure
   }
 }

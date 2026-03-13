@@ -24,6 +24,7 @@ import scala.jdk.CollectionConverters._
 class UsageTablePersistenceTest extends AnyFunSuite with Matchers with MockitoSugar {
 
   private implicit val logMarker: MarkerMap = MarkerMap("test" -> "usage-table-persistence")
+  private implicit val instance: Instance = Instance("an-instance")
 
   private val mediaUsage = MediaUsage(
     usageId = UsageId("usage-1"),
@@ -58,7 +59,7 @@ class UsageTablePersistenceTest extends AnyFunSuite with Matchers with MockitoSu
     val table = usageTable(mock[DynamoDbClient], enhancedTable)
     val group = UsageGroup(Set.empty, "group-1", mediaUsage.lastModified)
 
-    UsageEffectTestSupport.await(table.matchUsageGroup(WithLogMarker(logMarker, (group, Instance("an-instance")))))
+    UsageEffectTestSupport.await(table.matchUsageGroup(WithLogMarker(logMarker, (group, instance))))
 
     val request = ArgumentCaptor.forClass(classOf[QueryEnhancedRequest])
     verify(enhancedTable).query(request.capture())
