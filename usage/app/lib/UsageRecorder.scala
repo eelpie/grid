@@ -100,16 +100,16 @@ class UsageRecorder(
 
       val markAsRemovedOps = dbUsageKeys.diff(streamUsageKeys)
         .flatMap(dbUsageMap.get)
-        .map(performAndLogDBOperation(usageTable.markAsRemoved, "markAsRemoved"))
+        .map(performAndLogDBOperation(mu => usageTable.markAsRemoved(mu), "markAsRemoved"))
 
       val createOps = (if(usageGroup.isReindex) streamUsageKeys else streamUsageKeys.diff(dbUsageKeys))
         .flatMap(streamUsageMap.get)
-        .map(performAndLogDBOperation(usageTable.create, "create"))
+        .map(performAndLogDBOperation(mu => usageTable.create(mu), "create"))
 
       val updateOps = (if (usageGroup.isReindex) Set() else streamUsageKeys.intersect(dbUsageKeys))
         .flatMap(streamUsageMap.get)
         .diff(dbUsages) // to avoid updating to the same data that's already in the DB
-        .map(performAndLogDBOperation(usageTable.update, "update"))
+        .map(performAndLogDBOperation(mu => usageTable.update(mu), "update"))
 
       val mediaIdsImplicatedInDBUpdates =
         (usageGroup.usages ++ dbUsages)
@@ -133,7 +133,7 @@ class UsageRecorder(
         implicit val logMarker: LogMarker = mediaIdsImplicatedInDBUpdatesWithContext.logMarker
         logger.info(logMarker, s"Building ${mediaIdsImplicatedInDBUpdatesWithContext.value.size} usage notices")
         Observable.from(mediaIdsImplicatedInDBUpdatesWithContext.value.map { case (mediaId, instance) =>
-          usageNotice.build(mediaId).map(notice => (notice, instance))
+          usageNotice.build(mediaId, instance).map(notice => (notice, instance))
         }).flatten[(UsageNotice, Instance)].map(WithLogMarker(_))
       }
   }
