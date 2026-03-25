@@ -18,8 +18,9 @@ import org.joda.time.{DateTime, DateTimeZone}
 import play.api.data.Form
 import play.api.data.Forms._
 import play.api.libs.json.Json
-import play.api.mvc.{Action, AnyContent, ControllerComponents}
+import play.api.mvc.{Action, AnyContent, ControllerComponents, MultipartFormData}
 
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import scala.concurrent.duration.{Duration, DurationInt}
 import scala.concurrent.{Await, ExecutionContext, Future}
@@ -348,5 +349,33 @@ class ThrallController(
     }
     Ok("ok")
   }
+
+  def reindexFromCsvPage: Action[AnyContent] = withLoginRedirect { implicit request =>
+    Ok(views.html.reindexFromCsv())
+  }
+
+  def reindexFromCsv: Action[MultipartFormData[Files.TemporaryFile]] =
+    Action(parse.multipartFormData).async { implicit request =>
+      request.body
+        .file("csv")
+        .map { csv =>
+          implicit val instance: Instance = instanceOf(request)
+          val imageIds: Seq[String] = scala.io.Source.fromFile(csv.ref.toFile).getLines().toList
+          imageIds.foreach { imageId =>
+            val reindexImageMessage = ReindexImageMessage(id = imageId, lastModified = DateTime.now(DateTimeZone.UTC), instance = instance)
+            messageSender.publish(reindexImageMessage)
+          }
+          Future.successful {
+            Ok(s"reindex request for ${imageIds.size} images submitted")
+          }
+        }
+        .getOrElse {
+          Future.successful(
+            Redirect(routes.ThrallController.reindexFromCsvPage())
+              .flashing("error" -> "Missing file")
+          )
+        }
+    }
+
 
 }
