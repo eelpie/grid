@@ -7,7 +7,7 @@ import com.gu.mediaservice.lib.aws.{S3, S3Bucket, ThrallMessageSender, UpdateMes
 import com.gu.mediaservice.lib.config.{InstanceForRequest, Services}
 import com.gu.mediaservice.lib.elasticsearch.{NotRunning, Running}
 import com.gu.mediaservice.lib.logging.GridLogging
-import com.gu.mediaservice.model.{CompleteMigrationMessage, CreateMigrationIndexMessage, Instance, UpsertFromProjectionMessage}
+import com.gu.mediaservice.model.{CompleteMigrationMessage, CreateMigrationIndexMessage, Instance, ReindexImageMessage, UpsertFromProjectionMessage}
 import com.gu.mediaservice.syntax.MessageSubjects.ReindexImage
 import lib.elasticsearch.ElasticSearch
 import lib.{MigrationRequest, OptionalFutureRunner, Paging, ThrallStore}
@@ -306,6 +306,26 @@ class ThrallController(
   )
 
   def reindex(): Action[AnyContent] = withLoginRedirect { implicit request =>
+    Ok(views.html.reindexImage())
+  }
+
+  case class ReindexImageForm(id: String)
+
+  val reindexImageFormReader: Form[ReindexImageForm] = Form(
+    mapping(
+      "id" -> text
+    )(ReindexImageForm.apply)(ReindexImageForm.unapply)
+  )
+
+  def reindexImage: Action[AnyContent] = withLoginRedirectAsync { implicit request =>
+    implicit val instance: Instance = instanceOf(request)
+    val imageId = reindexImageFormReader.bindFromRequest().get.id
+    val reindexImageMessage = ReindexImageMessage(id = imageId, lastModified = DateTime.now(DateTimeZone.UTC), instance = instance)
+    messageSender.publish(reindexImageMessage)
+    Future.successful(Ok(s"reindex request for $imageId submitted"))
+  }
+
+  def reindexAll(): Action[AnyContent] = withLoginRedirect { implicit request =>
     implicit val instance: Instance = instanceOf(request)
 
     logger.info(s"Reindex requested for instance ${instance.id}")
