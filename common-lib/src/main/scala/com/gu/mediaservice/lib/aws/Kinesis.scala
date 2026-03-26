@@ -8,11 +8,12 @@ import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider
 import software.amazon.awssdk.core.SdkBytes
 import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.kinesis.KinesisClient
-import software.amazon.awssdk.services.kinesis.model.PutRecordRequest
+import software.amazon.awssdk.services.kinesis.model.{PutRecordRequest, PutRecordsRequest, PutRecordsRequestEntry}
 
 import java.net.URI
 import java.nio.ByteBuffer
 import java.util.UUID
+import scala.jdk.CollectionConverters.SeqHasAsJava
 
 case class KinesisSenderConfig(
   override val awsRegion: Region,
@@ -53,5 +54,34 @@ class Kinesis(config: KinesisSenderConfig) extends GridLogging{
         throw e
     }
   }
+
+  def publish[T <: LogMarker](messages: Seq[T])(implicit messageWrites: Writes[T]): Unit = {
+    val records: Seq[PutRecordsRequestEntry] = messages.map { message =>
+      val payload = JsonByteArrayUtil.toByteArray(message)
+
+      PutRecordsRequestEntry.builder()
+        .partitionKey(UUID.randomUUID().toString)
+        .data(SdkBytes.fromByteArray(payload))
+        .build()
+    }
+
+    logger.info(s"Publishing ${messages.size} messages to kinesis: ${config.streamName}")
+
+    val request = PutRecordsRequest.builder()
+      .streamName(config.streamName)
+      .records(records.asJava)
+      .build()
+
+    try {
+      val result = kinesisClient.putRecords(request)
+      logger.info(s"Published kinesis message: $result")
+    } catch {
+      case e: Exception =>
+        logger.error(s"kinesis putRecords failed", e)
+        // propagate error forward to the client
+        throw e
+    }
+  }
+
 }
 
