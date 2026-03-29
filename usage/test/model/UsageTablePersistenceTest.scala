@@ -43,8 +43,7 @@ class UsageTablePersistenceTest extends AnyFunSuite with Matchers with MockitoSu
   private def usageTable(
     dbClient: DynamoDbClient,
     enhancedTable: DynamoDbTable[EnhancedDocument]
-  ): UsageTable = new UsageTable(null) {
-    override lazy val client: DynamoDbClient = dbClient
+  ): UsageTable = new UsageTable(dbClient, "usage-records") {
     override lazy val table: DynamoDbTable[EnhancedDocument] = enhancedTable
   }
 
