@@ -1,12 +1,12 @@
 package auth
 
 import com.gu.mediaservice.lib.logging.GridLogging
-import com.gu.mediaservice.lib.management.{InnerServiceStatusCheckController, Management}
+import com.gu.mediaservice.lib.management.Management
 import com.gu.mediaservice.lib.play.GridComponents
 import com.gu.mediaservice.lib.telemetry.{DailyTelemetryScheduler, HMACClient, SecretsManager, Telemetry}
 import play.api.ApplicationLoader.Context
-import play.api.{Configuration, Environment}
 import play.api.http.HttpConfiguration
+import play.api.{Configuration, Environment}
 import router.Routes
 
 import java.net.http.HttpClient
@@ -18,7 +18,6 @@ class AuthComponents(context: Context) extends GridComponents(context, new AuthC
 
   val controller = new AuthController(auth, providers, config, controllerComponents, authorisation)
   val permissionsAwareManagement = new Management(controllerComponents, buildInfo)
-  val InnerServiceStatusCheckController = new InnerServiceStatusCheckController(auth, controllerComponents, config.services, wsClient)
 
   if(config.telemetryEnabled) {
     SecretsManager.getSecret(config.telemtryHmacSecretName).filter(_.nonEmpty) match {
@@ -35,7 +34,7 @@ class AuthComponents(context: Context) extends GridComponents(context, new AuthC
     logger.info("Telemetry is disabled")
   }
 
-  override val router = new Routes(httpErrorHandler, controller, permissionsAwareManagement, InnerServiceStatusCheckController)
+  override val router = new Routes(httpErrorHandler, controller, permissionsAwareManagement)
 }
 
 object AuthHttpConfig {
