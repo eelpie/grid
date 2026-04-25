@@ -1,6 +1,6 @@
 package lib.elasticsearch
 
-import com.gu.mediaservice.lib.elasticsearch.{CompletionPreview, ElasticSearchClient, InProgress, MigrationAlreadyRunningError, MigrationNotRunningError, MigrationStatus, MigrationStatusProvider, NotRunning, Paused, Running, ScrolledSearchResults}
+import com.gu.mediaservice.lib.elasticsearch._
 import com.gu.mediaservice.lib.logging.{LogMarker, MarkerMap}
 import com.gu.mediaservice.model.{Image, Instance}
 import com.sksamuel.elastic4s.ElasticApi.{existsQuery, matchQuery, not}
@@ -11,7 +11,6 @@ import com.sksamuel.elastic4s.requests.searches.aggs.responses.metrics.TopHits
 import lib.{FailedMigrationDetails, FailedMigrationSummary, FailedMigrationsGrouping, FailedMigrationsOverview}
 import play.api.libs.json.{JsObject, Json}
 
-import scala.concurrent.duration.DurationInt
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.{Failure, Success}
 
@@ -19,9 +18,15 @@ import scala.util.{Failure, Success}
 trait ThrallMigrationClient extends MigrationStatusProvider {
   self: ElasticSearchClient =>
 
-  private val scrollKeepAlive = 5.minutes
+  def startScrollingAllImageIds()(implicit ex: ExecutionContext, logMarker: LogMarker = MarkerMap(), instance: Instance): Future[ScrolledSearchResults] = {
+    val query = search(imagesCurrentAlias(instance)).scroll(scrollKeepAlive).size(1000).fetchSource(false)
+    executeAndLog(query, "retrieving first batch of all image ids").map { response =>
+      ScrolledSearchResults(response.result.hits.hits.toList, response.result.scrollId)
+    }
+  }
 
-  def startScrollingImageIdsToMigrate(migrationIndexName: String)(implicit ex: ExecutionContext, logMarker: LogMarker = MarkerMap(), instance: Instance) = {
+  def startScrollingImageIdsToMigrate(migrationIndexName: String)
+                                     (implicit ex: ExecutionContext, logMarker: LogMarker = MarkerMap(), instance: Instance) = {
     // TODO create constant for field name "esInfo.migration.migratedTo"
     val query = search(imagesCurrentAlias(instance)).version(true).scroll(scrollKeepAlive).size(100) query not(
       matchQuery("esInfo.migration.migratedTo", migrationIndexName),
