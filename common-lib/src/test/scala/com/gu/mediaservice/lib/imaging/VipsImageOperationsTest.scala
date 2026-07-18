@@ -185,7 +185,7 @@ class VipsImageOperationsTest extends AnyFunSpec with Matchers with ScalaFutures
       val fullSizedImage = fileAt("IMG_4403.jpg")
 
       val format = EmbeddingSourceImageFormat(
-        longestAxis = 1000, format = Jpeg, letterBox = false
+        longestAxis = 2800, format = Jpeg, letterBox = true
       )
 
       val eventualEmbeddingSource = vipsImageOperations.createEmbeddingSource(fullSizedImage, orientationMetadata = None, embeddingSourceImageFormat = format)
