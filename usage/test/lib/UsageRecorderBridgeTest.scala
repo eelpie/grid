@@ -1,6 +1,7 @@
 package lib
 
 import com.gu.mediaservice.lib.logging.{LogMarker, MarkerMap}
+import com.gu.mediaservice.model.Instance
 import com.gu.mediaservice.model.usage._
 import model.{UsageGroup, UsageTable}
 import org.joda.time.DateTime
@@ -19,6 +20,7 @@ import scala.concurrent.duration._
 class UsageRecorderBridgeTest extends AnyFunSuite with Matchers with MockitoSugar {
 
   private implicit val logMarker: MarkerMap = MarkerMap("test" -> "usage-recorder-bridge")
+  private implicit val instance: Instance = Instance("an-instance")
 
   private val mediaUsage = MediaUsage(
     usageId = UsageId("usage-1"),
@@ -38,7 +40,7 @@ class UsageRecorderBridgeTest extends AnyFunSuite with Matchers with MockitoSuga
 
   test("matchDb retries a failed match and preserves the group and log marker") {
     val usageGroup = UsageGroup(Set(mediaUsage), "group-1", mediaUsage.lastModified)
-    val usageGroupWithContext = WithLogMarker(logMarker, usageGroup)
+    val usageGroupWithContext = WithLogMarker((usageGroup, instance))
     val matchedUsages = Set.empty[MediaUsage]
     val expectedMatch = WithLogMarker(logMarker, matchedUsages)
     val attempts = new AtomicInteger()
@@ -64,7 +66,7 @@ class UsageRecorderBridgeTest extends AnyFunSuite with Matchers with MockitoSuga
 
   test("the recorder bridges database writes and notice building into its notification stream") {
     val usageGroup = UsageGroup(Set(mediaUsage), "group-1", mediaUsage.lastModified)
-    val usageGroupWithContext = WithLogMarker(logMarker, usageGroup)
+    val usageGroupWithContext = WithLogMarker(logMarker, (usageGroup, instance))
     val usageTable = mock[UsageTable]
     val usageMetrics = mock[UsageMetrics]
     val usageNotice = mock[UsageNotifier]
@@ -80,7 +82,7 @@ class UsageRecorderBridgeTest extends AnyFunSuite with Matchers with MockitoSuga
       .thenReturn(UsageEffectTestSupport.successful[Observable, UsageNotice](notice))
 
     val recorder = new UsageRecorder(usageMetrics, usageTable, usageNotice, mock[UsageNotifier])
-    val result = Promise[WithLogMarker[UsageNotice]]()
+    val result = Promise[WithLogMarker[(UsageNotice, Instance)]]()
     val subscription = recorder.notificationStream.subscribe(
       value => result.trySuccess(value),
       error => result.tryFailure(error),
@@ -91,7 +93,7 @@ class UsageRecorderBridgeTest extends AnyFunSuite with Matchers with MockitoSuga
       recorder.usageApiSubject.onNext(usageGroupWithContext)
       val notification = Await.result(result.future, 15.seconds)
 
-      notification.value shouldBe notice
+      notification.value shouldBe (notice, instance)
       notification.logMarker shouldBe logMarker
       verify(usageTable).create(mediaUsage)(logMarker)
       verify(usageMetrics, times(1)).incrementUpdated

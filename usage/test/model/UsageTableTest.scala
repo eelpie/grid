@@ -1,6 +1,7 @@
 package model
 
 import com.gu.mediaservice.lib.logging.{GridLogging, MarkerMap}
+import com.gu.mediaservice.model.Instance
 import com.gu.mediaservice.model.usage._
 import lib.WithLogMarker
 import org.joda.time.DateTime
@@ -319,7 +320,7 @@ class UsageTableTest extends AnyFunSpec with Matchers with GridLogging with Scal
       )
 
       implicit val logMarker: MarkerMap = MarkerMap()
-      val eventualResult = store.matchUsageGroup(WithLogMarker(usageGroup)).toList.toBlocking.toFuture
+      val eventualResult = store.matchUsageGroup(WithLogMarker((usageGroup, Instance("an-instance)")))).toList.toBlocking.toFuture
 
       whenReady(eventualResult) { result =>
         result.head.value should be(Set(usage))

@@ -2,6 +2,7 @@ package lib
 
 import com.gu.mediaservice.lib.logging.MarkerMap
 import com.gu.mediaservice.lib.usage.UsageBuilder
+import com.gu.mediaservice.model.Instance
 import com.gu.mediaservice.model.usage._
 import model.UsageTable
 import org.joda.time.DateTime

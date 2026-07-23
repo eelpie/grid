@@ -55,7 +55,6 @@ class MessageProcessor(
   }
 
   def updateImageUsages(message: UpdateImageUsagesMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
-    implicit val unw: OWrites[UsageNotice] = Json.writes[UsageNotice]
     implicit val lm: LogMarker = combineMarkers(message, logMarker)
     val usages = message.usageNotice.usageJson.as[Seq[Usage]]
     es.updateImageUsages(message.id, usages, message.lastModified).map(_ => ()).recover {

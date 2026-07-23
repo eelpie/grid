@@ -3,6 +3,7 @@ package lib
 import com.gu.mediaservice.lib.aws.{ThrallMessageSender, UpdateMessage}
 import com.gu.mediaservice.lib.logging.{GridLogging, LogMarker}
 import com.gu.mediaservice.lib.usage.UsageBuilder
+import com.gu.mediaservice.model.Instance
 import com.gu.mediaservice.model.usage.{MediaUsage, UsageNotice}
 import com.gu.mediaservice.syntax.MessageSubjects
 import model.UsageTable
@@ -29,14 +30,15 @@ class UsageNotifier(config: UsageConfig, usageTable: UsageTable)
     )
   }
 
-  def send(usageNoticeWithContext: WithLogMarker[UsageNotice]): LogMarker = {
-    val usageNotice = usageNoticeWithContext.value
+  def send(usageNoticeWithContext: WithLogMarker[(UsageNotice, Instance)]): LogMarker = {
+    val (usageNotice, instance) = usageNoticeWithContext.value
     logger.info(usageNoticeWithContext.logMarker, s"Sending usage notice for ${usageNotice.mediaId}")
     publish(
       UpdateMessage(
         subject = UpdateImageUsages,
         id = Some(usageNotice.mediaId),
-        usageNotice = Some(usageNotice)
+        usageNotice = Some(usageNotice),
+        instance = instance
       )
     )
     usageNoticeWithContext.logMarker

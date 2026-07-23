@@ -29,7 +29,7 @@ class UsageApi(
   usageGroupOps: UsageGroupOps,
   notifications: Notifications,
   config: UsageConfig,
-  usageApiSubject: Subject[WithLogMarker[UsageGroup]],
+  usageApiSubject: Subject[WithLogMarker[(UsageGroup, Instance)]],
   override val controllerComponents: ControllerComponents,
   playBodyParsers: PlayBodyParsers
 )(
@@ -146,7 +146,7 @@ class UsageApi(
   val setDigitalRequestBodyParser: BodyParser[JsValue] = playBodyParsers.json(maxLength = maxDigitalRequestLength)
 
   def setDigitalUsages = auth(setDigitalRequestBodyParser) { req => {
-
+    val instance = instanceOf(req)
     val digitalMediaUsageRequestResult = req.body.validate[DigitalMediaUsageRequest]
     digitalMediaUsageRequestResult.fold(
       e => {
@@ -158,7 +158,7 @@ class UsageApi(
           "requestId" -> RequestLoggingFilter.getRequestId(req),
         )
         val usageGroups = usageGroupOps.buildFromDigitalMediaUsageRecords(digitalMediaUsageRequest.digitalMediaUsageRecords)
-        usageGroups.map(ug => WithLogMarker.includeUsageGroup(ug)).foreach(usageApiSubject.onNext)
+        usageGroups.map(ug => WithLogMarker.includeUsageGroup(ug, instance)).foreach(usageApiSubject.onNext)
 
         Accepted
       }
@@ -169,7 +169,7 @@ class UsageApi(
   val setPrintRequestBodyParser: BodyParser[JsValue] = playBodyParsers.json(maxLength = maxPrintRequestLength)
 
   def setPrintUsages = auth(setPrintRequestBodyParser) { req => {
-
+    val instance = instanceOf(req)
     val printUsageRequestResult = req.body.validate[PrintUsageRequest]
     printUsageRequestResult.fold(
       e => {
@@ -181,7 +181,7 @@ class UsageApi(
           "requestId" -> RequestLoggingFilter.getRequestId(req),
         )
         val usageGroups = usageGroupOps.buildFromPrintUsageRecords(printUsageRequest.printUsageRecords)
-        usageGroups.map(WithLogMarker.includeUsageGroup).foreach(usageApiSubject.onNext)
+        usageGroups.map(ug => WithLogMarker.includeUsageGroup(ug, instance)).foreach(usageApiSubject.onNext)
 
         Accepted
       }
@@ -189,7 +189,7 @@ class UsageApi(
   }}
 
   def setSyndicationUsages() = auth(parse.json) { req => {
-
+    val instance = instanceOf(req)
     val syndicationUsageRequest = (req.body \ "data").validate[SyndicationUsageRequest]
     syndicationUsageRequest.fold(
       e => respondError(
@@ -206,14 +206,14 @@ class UsageApi(
 
         logger.info(logMarker, "recording syndication usage")
         val group = usageGroupOps.build(sur)
-        usageApiSubject.onNext(WithLogMarker.includeUsageGroup(group))
+        usageApiSubject.onNext(WithLogMarker.includeUsageGroup(group, instance))
         Accepted
       }
     )
   }}
 
   def setFrontUsages() = auth(parse.json) { req => {
-
+    val instance = instanceOf(req)
     val request = (req.body \ "data").validate[FrontUsageRequest]
     request.fold(
       e => respondError(
@@ -229,14 +229,14 @@ class UsageApi(
         ) ++ apiKeyMarkers(req.user.accessor)
         logger.info(logMarker, "recording front usage")
         val group = usageGroupOps.build(fur)
-        usageApiSubject.onNext(WithLogMarker.includeUsageGroup(group))
+        usageApiSubject.onNext(WithLogMarker.includeUsageGroup(group, instance))
         Accepted
       }
     )
   }}
 
   def setDownloadUsages() = auth(parse.json) { req => {
-
+    val instance = instanceOf(req)
     val request = (req.body \ "data").validate[DownloadUsageRequest]
     request.fold(
       e => respondError(
@@ -252,14 +252,14 @@ class UsageApi(
         ) ++ apiKeyMarkers(req.user.accessor)
         logger.info(logMarker, "recording download usage")
         val group = usageGroupOps.build(usageRequest)
-        usageApiSubject.onNext(WithLogMarker.includeUsageGroup(group))
+        usageApiSubject.onNext(WithLogMarker.includeUsageGroup(group, instance))
         Accepted
       }
     )
   }}
 
   def setChildUsages() = auth.allowInnerService(parse.json) { req => {
-
+    val instance = instanceOf(req)
     val request = (req.body \ "data").validate[ChildUsageRequest]
     request.fold(
       e => respondError(
@@ -277,7 +277,7 @@ class UsageApi(
         ) ++ apiKeyMarkers(req.user.accessor)
         logger.info(logMarker, "recording child usage")
         val group = usageGroupOps.build(usageRequest)
-        usageApiSubject.onNext(WithLogMarker.includeUsageGroup(group))
+        usageApiSubject.onNext(WithLogMarker.includeUsageGroup(group, instance))
         Accepted
       }
     )
@@ -285,6 +285,7 @@ class UsageApi(
 
   def updateUsageStatus(mediaId: String, usageId: String) =
     AuthenticatedAndAuthorisedToDeleteCropsOrUsages.async(parse.json) { req => {
+    implicit val instance: Instance = instanceOf(req)
     val request = (req.body \ "data").validate[UsageStatus]
     request.fold(
       e => Future.successful(
@@ -309,10 +310,12 @@ class UsageApi(
             val updatedStatusMediaUsage = mediaUsage.copy(status = usageStatus)
             usageTable.update(updatedStatusMediaUsage)
             val usageNotice = UsageNotice(mediaId,
-              JsArray(Seq(Json.toJson(UsageBuilder.build(updatedStatusMediaUsage)))))
+              JsArray(Seq(Json.toJson(UsageBuilder.build(updatedStatusMediaUsage))))
+            )
             val updateMessage = UpdateMessage(
               subject = UpdateUsageStatus, id = Some(mediaId),
-              usageNotice = Some(usageNotice)
+              usageNotice = Some(usageNotice),
+              instance = instanceOf(req)
             )
             notifications.publish(updateMessage)
             Ok
@@ -324,6 +327,7 @@ class UsageApi(
   }}
 
   def deleteSingleUsage(mediaId: String, usageId: String) = AuthenticatedAndAuthorisedToDeleteCropsOrUsages.async { req =>
+    implicit val instance: Instance = instanceOf(req)
     implicit val logMarker: LogMarker = MarkerMap(
       "requestType" -> "delete-usage",
       "requestId" -> RequestLoggingFilter.getRequestId(req),
@@ -334,7 +338,7 @@ class UsageApi(
     usageTable.queryByUsageId(usageId).map {
       case Some(mediaUsage) =>
         usageTable.deleteRecord(mediaUsage)
-        val updateMessage = UpdateMessage(subject = DeleteSingleUsage, id = Some(mediaId), usageId = Some(usageId))
+        val updateMessage = UpdateMessage(subject = DeleteSingleUsage, id = Some(mediaId), usageId = Some(usageId), instance = instanceOf(req))
         notifications.publish(updateMessage)
         Ok
       case None =>
@@ -344,6 +348,7 @@ class UsageApi(
   }
 
   def deleteUsagesByIds(mediaId: String) = AuthenticatedAndAuthorisedToDeleteCropsOrUsages.async(parse.json) { req =>
+    implicit val instance: Instance = instanceOf(req)
     implicit val logMarker: LogMarker = MarkerMap(
       "requestType" -> "delete-usages-by-ids",
       "requestId" -> RequestLoggingFilter.getRequestId(req),
@@ -391,7 +396,7 @@ class UsageApi(
                 case (usageId, mediaUsage) =>
                 usageTable.deleteRecord(mediaUsage)
                 notifications.publish(
-                  UpdateMessage(subject = DeleteSingleUsage, id = Some(mediaId), usageId = Some(usageId))
+                  UpdateMessage(subject = DeleteSingleUsage, id = Some(mediaId), usageId = Some(usageId), instance = instanceOf(req))
                 )
               }
               Ok
@@ -406,6 +411,7 @@ class UsageApi(
   }
 
   def deleteUsages(mediaId: String) = AuthenticatedAndAuthorisedToDeleteCropsOrUsages.async { req =>
+    implicit val instance: Instance = instanceOf(req)
     implicit val logMarker: LogMarker = MarkerMap(
       "requestType" -> "delete-usages",
       "requestId" -> RequestLoggingFilter.getRequestId(req),
@@ -422,8 +428,9 @@ class UsageApi(
         respondError(InternalServerError, "image-usage-delete-failed", error.getMessage)
     }
 
-    val updateMessage = UpdateMessage(subject = DeleteUsages, id = Some(mediaId))
+    val updateMessage = UpdateMessage(subject = DeleteUsages, id = Some(mediaId), instance = instance)
     notifications.publish(updateMessage)
     Future.successful(Ok)
   }
+
 }
