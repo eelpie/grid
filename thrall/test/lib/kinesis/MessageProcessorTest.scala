@@ -19,7 +19,7 @@ class MessageProcessorTest extends AnyFunSpec with Matchers with ScalaFutures wi
   private implicit val ec: ExecutionContext = ExecutionContext.parasitic
   private val marker: LogMarker = MarkerMap()
   private val image = createImage("image-id", NoRights)
-  private val instance = "an-instance"
+  private val instance = Instance("an-instance")
 
   private class Fixture {
     val es: ElasticSearch = mock[ElasticSearch]
