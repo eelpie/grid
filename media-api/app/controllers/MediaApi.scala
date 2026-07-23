@@ -432,7 +432,7 @@ class MediaApi(
                       deleteTime = deleteTime,
                       deletedBy = deletedBy
                     )),
-                    instance = instanceOf(request)
+                    instance = instance
                   )
                 )
               }
@@ -471,7 +471,7 @@ class MediaApi(
             UpdateMessage(
               subject = UnSoftDeleteImage,
               id = Some(id),
-              instance = instanceOf(request)
+              instance = instance
             )
           )
         } yield Accepted
