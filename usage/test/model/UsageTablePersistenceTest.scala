@@ -1,6 +1,7 @@
 package model
 
 import com.gu.mediaservice.lib.logging.MarkerMap
+import com.gu.mediaservice.model.Instance
 import com.gu.mediaservice.model.usage._
 import lib.{UsageEffectTestSupport, WithLogMarker}
 import org.joda.time.DateTime
@@ -57,7 +58,7 @@ class UsageTablePersistenceTest extends AnyFunSuite with Matchers with MockitoSu
     val table = usageTable(mock[DynamoDbClient], enhancedTable)
     val group = UsageGroup(Set.empty, "group-1", mediaUsage.lastModified)
 
-    UsageEffectTestSupport.await(table.matchUsageGroup(WithLogMarker(logMarker, group)))
+    UsageEffectTestSupport.await(table.matchUsageGroup(WithLogMarker(logMarker, (group, Instance("an-instance")))))
 
     val request = ArgumentCaptor.forClass(classOf[QueryEnhancedRequest])
     verify(enhancedTable).query(request.capture())
