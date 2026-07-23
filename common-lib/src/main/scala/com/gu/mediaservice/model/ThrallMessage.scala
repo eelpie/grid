@@ -61,6 +61,7 @@ object ExternalThrallMessage{
   implicit val yourJodaDateReads: Reads[DateTime] = JodaReads.DefaultJodaDateTimeReads.map(d => d.withZone(DateTimeZone.UTC))
   implicit val yourJodaDateWrites: Writes[DateTime] = JodaWrites.JodaDateTimeWrites
 
+  implicit val instanceFormats: OFormat[Instance] = Json.format[Instance]
   implicit val usageNoticeFormat: OFormat[UsageNotice] = Json.format[UsageNotice]
 
   implicit val replaceImageLeasesMessageFormat: OFormat[ReplaceImageLeasesMessage] = Json.format[ReplaceImageLeasesMessage]
@@ -92,7 +93,7 @@ object ExternalThrallMessage{
 }
 
 
-case class ImageMessage(lastModified: DateTime, image: Image) extends ExternalThrallMessage {
+case class ImageMessage(lastModified: DateTime, image: Image, instance: String) extends ExternalThrallMessage {
   override def additionalMarkers: () => Map[String, Any] = ()=>
     Map("fileName" -> image.source.file.toString)
 
