@@ -4,11 +4,10 @@ import com.gu.mediaservice.lib.aws.S3
 import com.gu.mediaservice.lib.config.CommonConfig
 import com.gu.mediaservice.lib.logging.{GridLogging, LogMarker}
 import com.gu.mediaservice.model.MimeType
-import software.amazon.awssdk.services.s3.model.{ListObjectsV2Request, NoSuchKeyException}
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException
 
 import java.io.File
 import scala.concurrent.Future
-import scala.jdk.CollectionConverters._
 
 // TODO: If deleteObject fails - we should be catching the errors here to avoid them bubbling to the application
 class S3ImageStorage(config: CommonConfig) extends S3(config) with ImageStorage with GridLogging {
@@ -45,13 +44,10 @@ class S3ImageStorage(config: CommonConfig) extends S3(config) with ImageStorage 
     }
   }
 
-  def deleteFolder(bucket: String, id: String)(implicit logMarker: LogMarker) = Future {
-    val files = client.listObjectsV2(
-      ListObjectsV2Request.builder().bucket(bucket).prefix(id).build()
-    ).contents().asScala.toList
+  def deleteFolder(bucket: String, id: String)(implicit logMarker: LogMarker): Future[Unit] = list(bucket, id).map { files =>
     logger.info(s"Found ${files.size} files to delete in folder $id")
-    files.foreach(file => deleteObject(bucket, file.key()))
+    files.foreach(file => deleteObject(bucket, file.uri.getPath.stripPrefix("/")))
     logger.info(logMarker, s"Deleting images in folder $id from bucket $bucket")
-	}
+  }
 
 }
