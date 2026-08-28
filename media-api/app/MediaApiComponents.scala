@@ -27,6 +27,7 @@ class MediaApiComponents(context: Context) extends GridComponents(context, new M
       implicit val lm = com.gu.mediaservice.lib.logging.MarkerMap()
       elasticSearch.quotaCountBySupplier(id)
     },
+    s3,
     instancesClient
   )
   usageQuota.quotaStore.update()

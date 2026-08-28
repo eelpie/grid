@@ -1,6 +1,8 @@
 package lib
 
 import com.gu.mediaservice.lib.FeatureToggle
+import com.gu.mediaservice.lib.aws.S3
+import com.gu.mediaservice.model.UsageRights
 import com.gu.mediaservice.lib.instances.InstancesClient
 import com.gu.mediaservice.model.{Instance, UsageRights}
 import org.apache.pekko.actor.Scheduler
@@ -13,11 +15,12 @@ import scala.util.Try
 case class ImageNotFound() extends Exception("Image not found")
 case class NoUsageQuota() extends Exception("No usage found for this image")
 
-class UsageQuota(config: MediaApiConfig, scheduler: Scheduler, getSupplierQuotaCount: (String, Instance) => Future[SupplierQuotaCount], instancesClient: InstancesClient) {
+class UsageQuota(config: MediaApiConfig, scheduler: Scheduler, getSupplierQuotaCount: (String, Instance) => Future[SupplierQuotaCount], s3: S3, instancesClient: InstancesClient) {
   val quotaStore = new QuotaStore(
     config.quotaStoreConfig.storeKey,
     config.quotaStoreConfig.storeBucket,
     config,
+    s3,
     instancesClient
   )
 
