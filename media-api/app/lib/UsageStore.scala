@@ -1,7 +1,7 @@
 package lib
 
 import com.gu.mediaservice.lib.BaseStore
-import com.gu.mediaservice.lib.aws.S3
+import com.gu.mediaservice.lib.aws.{S3, S3Bucket}
 import com.gu.mediaservice.lib.instances.InstancesClient
 import com.gu.mediaservice.lib.logging.{GridLogging, LogMarker, MarkerMap}
 import com.gu.mediaservice.model.usage._
@@ -151,7 +151,7 @@ class UsageStore(
 
 class QuotaStore(
   quotaFile: String,
-  bucket: String,
+  bucket: S3Bucket,
   config: MediaApiConfig,
   s3: S3,
   instancesClient: InstancesClient
