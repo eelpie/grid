@@ -13,6 +13,8 @@ import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.model.{DeleteObjectRequest, HeadObjectRequest, HeadObjectResponse, NoSuchKeyException}
 import software.amazon.awssdk.services.s3.presigner.S3Presigner
 
+import java.net.URI
+
 class S3ImageStorageTest extends AnyFunSpec with Matchers with ScalaFutures with MockitoSugar {
   private implicit val marker: LogMarker = MarkerMap()
 
@@ -22,7 +24,7 @@ class S3ImageStorageTest extends AnyFunSpec with Matchers with ScalaFutures with
     it("succeeds without calling deleteObject when the object is already absent") {
       val s3Client = mock[S3Client]
       when(s3Client.headObject(any[HeadObjectRequest])).thenThrow(NoSuchKeyException.builder().build())
-      val bucket = new S3Bucket("bucket", S3Ops.s3Endpoint, true, s3Client, mock[S3Presigner])
+      val bucket = new S3Bucket("bucket", new URI(S3Ops.s3Endpoint), true, s3Client, mock[S3Presigner])
 
       s3ImageStorage.deleteVersionedImage(bucket, "missing-id").futureValue
 
@@ -33,7 +35,7 @@ class S3ImageStorageTest extends AnyFunSpec with Matchers with ScalaFutures with
       val s3Client = mock[S3Client]
       when(s3Client.headObject(any[HeadObjectRequest]))
         .thenReturn(HeadObjectResponse.builder().versionId("v1").build())
-      val bucket = new S3Bucket("bucket", S3Ops.s3Endpoint, true, s3Client, mock[S3Presigner])
+      val bucket = new S3Bucket("bucket", new URI(S3Ops.s3Endpoint), true, s3Client, mock[S3Presigner])
 
       s3ImageStorage.deleteVersionedImage(bucket, "present-id").futureValue
 
