@@ -22,6 +22,7 @@ class KeyStore(bucket: S3Bucket, config: CommonConfig, s3: S3)(implicit ec: Exec
 
   private def fetchAll: Map[String, ApiAccessor] = {
     val objects = Await.result(s3.list(bucket, ""), 10.seconds)
+    logger.info(s"fetchAll found ${objects.size} objects")
     val keys = objects.map( s3Object => bucket.keyFromURL(s3Object.uri))
     keys.flatMap { key =>
       getS3Object(key).flatMap { content =>
