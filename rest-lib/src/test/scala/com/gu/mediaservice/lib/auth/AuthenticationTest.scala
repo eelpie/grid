@@ -5,6 +5,7 @@ import com.gu.mediaservice.lib.auth.Authentication.{MachinePrincipal, OnBehalfOf
 import com.gu.mediaservice.lib.auth.provider.AuthenticationProvider.RedirectUri
 import com.gu.mediaservice.lib.auth.provider._
 import com.gu.mediaservice.lib.config.{CommonConfig, GridConfigResources, SingleHostServices}
+import com.gu.mediaservice.lib.instances.InstancesClient
 import com.gu.mediaservice.lib.play.RequestLoggingFilter
 import com.gu.mediaservice.model.Instance
 import org.apache.pekko.actor.ActorSystem
@@ -21,7 +22,7 @@ import play.api.inject.ApplicationLifecycle
 import play.api.libs.crypto.CookieSigner
 import play.api.libs.json.{Format, Json}
 import play.api.libs.typedmap.{TypedKey, TypedMap}
-import play.api.libs.ws.{DefaultWSCookie, WSClient, WSRequest, WSResponse}
+import play.api.libs.ws.{DefaultWSCookie, WSRequest}
 import play.api.mvc._
 import play.api.test.Helpers.defaultAwaitTimeout
 import play.api.test.{FakeRequest, Helpers, WsTestClient}
@@ -61,17 +62,10 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
     Try(Json.parse(cookie.value)).toOption.flatMap(_.asOpt[AuthToken])
   }
 
-  // Authentication calls the landing service for the user's instances; answer with the FakeRequest's "localhost" instance
-  private val wsClient = {
-    val instancesResponse = mock[WSResponse]
-    when(instancesResponse.status).thenReturn(200)
-    when(instancesResponse.body).thenReturn("""[{"id":"localhost"}]""")
-    val instancesRequest = mock[WSRequest]
-    when(instancesRequest.addHttpHeaders(any())).thenReturn(instancesRequest)
-    when(instancesRequest.withQueryStringParameters(any())).thenReturn(instancesRequest)
-    when(instancesRequest.get()).thenReturn(Future.successful(instancesResponse))
-    val client = mock[WSClient]
-    when(client.url(anyString())).thenReturn(instancesRequest)
+  // Authentication looks up the user's instances; answer with the FakeRequest's "localhost" instance
+  private val instancesClient = {
+    val client = mock[InstancesClient]
+    when(client.getMyInstances(anyString())(any())).thenReturn(Future.successful(Seq(Instance("localhost"))))
     client
   }
 
@@ -88,7 +82,7 @@ class AuthenticationTest extends AsyncFreeSpec with Matchers with EitherValues w
     new Authentication(
       config = config,
       providers = testProviders,
-      wsClient,
+      instancesClient,
       parser = PlayBodyParsers().default,
       executionContext = global
     )
