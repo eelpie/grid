@@ -4,6 +4,8 @@ import com.gu.mediaservice.lib.auth.Authentication.{InnerServicePrincipal, Machi
 import com.gu.mediaservice.lib.auth.provider._
 import com.gu.mediaservice.lib.auth.{ApiAccessor, Authentication, Internal}
 import com.gu.mediaservice.lib.config.{CommonConfig, SentryConfig}
+import com.gu.mediaservice.lib.instances.InstancesClient
+import com.gu.mediaservice.model.Instance
 import io.sentry.{Sentry, SentryEvent}
 import io.sentry.transport.NoOpTransport
 import org.apache.pekko.actor.ActorSystem
@@ -17,7 +19,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{Millis, Seconds, Span}
 import play.api.http.{DefaultHttpRequestHandler, HttpConfiguration, HttpRequestHandler}
 import play.api.libs.typedmap.TypedMap
-import play.api.libs.ws.{WSClient, WSRequest, WSResponse}
+import play.api.libs.ws.WSRequest
 import play.api.mvc.{EssentialAction, Handler, PlayBodyParsers, RequestHeader, Result, Results}
 import play.api.routing.{HandlerDef, Router}
 import play.api.test.FakeRequest
@@ -68,17 +70,10 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
     super.afterAll()
   }
 
-  // Authentication calls the landing service for the user's instances; answer with the FakeRequest's "localhost" instance
-  private def instancesWsClient(): WSClient = {
-    val instancesResponse = mock(classOf[WSResponse])
-    when(instancesResponse.status).thenReturn(200)
-    when(instancesResponse.body).thenReturn("""[{"id":"localhost"}]""")
-    val instancesRequest = mock(classOf[WSRequest])
-    when(instancesRequest.addHttpHeaders(any())).thenReturn(instancesRequest)
-    when(instancesRequest.withQueryStringParameters(any())).thenReturn(instancesRequest)
-    when(instancesRequest.get()).thenReturn(Future.successful(instancesResponse))
-    val client = mock(classOf[WSClient])
-    when(client.url(anyString())).thenReturn(instancesRequest)
+  // Authentication looks up the user's instances; answer with the FakeRequest's "localhost" instance
+  private def instancesClient(): InstancesClient = {
+    val client = mock(classOf[InstancesClient])
+    when(client.getMyInstances(anyString())(any())).thenReturn(Future.successful(Seq(Instance("localhost"))))
     client
   }
 
@@ -119,11 +114,9 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
       if (request.headers.get("X-Test-Inner-Service").isDefined) Authenticated(InnerServicePrincipal("media-api"))
       else NotAuthenticated
     }
-    val config = mock(classOf[CommonConfig])
-    when(config.myInstancesEndpoint).thenReturn("http://landing.test/instances/my")
     new Authentication(
-      config, AuthenticationProviders(userProvider, apiProvider, innerProvider),
-      instancesWsClient(),
+      mock(classOf[CommonConfig]), AuthenticationProviders(userProvider, apiProvider, innerProvider),
+      instancesClient(),
       PlayBodyParsers().default, ec
     )
   }
