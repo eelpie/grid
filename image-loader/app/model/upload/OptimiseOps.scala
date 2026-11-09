@@ -27,16 +27,8 @@ class OptimiseWithPngQuant(imageOperations: ImageOperations) extends OptimiseOps
       "fileName" -> imageWrapper.file.getName
     )
 
-    val arena = Arena.ofConfined()
-    val image = VImage.newFromFile(arena, imageWrapper.file.getAbsolutePath)
-    val numberOfBands = VipsHelper.image_get_bands(image.getUnsafeStructAddress)
-    arena.close()
-
-    val isTrueColour = numberOfBands >= 3
-    val isTrueColourPng = isTrueColour && imageWrapper.mimeType == Png
-
     Stopwatch("toOptimisedFile") {
-      imageOperations.transformImage(imageWrapper.file, orientationMetadata, tempDir, optimisedMimeType, quantise = isTrueColourPng, maxDimension = Some(maxOptimisedImageDimension))
+      imageOperations.transformImage(imageWrapper.file, orientationMetadata: Option[OrientationMetadata], tempDir, optimisedMimeType, quantise = false, maxDimension = Some(maxOptimisedImageDimension))
     }(marker)
   }
 
@@ -52,20 +44,22 @@ class OptimiseWithPngQuant(imageOperations: ImageOperations) extends OptimiseOps
     val isTrueColour = numberOfBands >= 3
     arena.close()
 
+    val format = Avif
+
     val x = if (mimeType == Png) {
       if (isTrueColour && !hasAlpha) {
-        logger.info(s"shouldOptimise choosing $Jpeg because true colour $Png with no alpha")
-        Some(Jpeg)
+        logger.info(s"shouldOptimise choosing $format because true colour $Png with no alpha")
+        Some(format)
       } else {
         None
       }
     } else if (mimeType == Tiff) {
       if (isTrueColour && !hasAlpha) {
-        logger.info(s"shouldOptimise choosing $Jpeg because true colour $Tiff with no alpha")
-        Some(Jpeg)
+        logger.info(s"shouldOptimise choosing $format because true colour $Tiff with no alpha")
+        Some(format)
       } else {
-        logger.info(s"shouldOptimise choosing $Png because $Tiff with alpha")
-        Some(Png)
+        logger.info(s"shouldOptimise choosing $format because $Tiff with alpha")
+        Some(format)
       }
     } else {
       None
@@ -74,8 +68,8 @@ class OptimiseWithPngQuant(imageOperations: ImageOperations) extends OptimiseOps
     val fileSize = browserViewableImage.file.length()
     val y = x.orElse {
       if (fileSize > OptimiseWithPngQuant.LargeFileThresholdBytes) {
-        logger.info(s"shouldOptimise choosing $Avif because $mimeType file size $fileSize bytes exceeds ${OptimiseWithPngQuant.LargeFileThresholdBytes} bytes")
-        Some(Avif)
+        logger.info(s"shouldOptimise choosing $format because $mimeType file size $fileSize bytes exceeds ${OptimiseWithPngQuant.LargeFileThresholdBytes} bytes")
+        Some(format)
       } else {
         None
       }
@@ -88,5 +82,5 @@ class OptimiseWithPngQuant(imageOperations: ImageOperations) extends OptimiseOps
 
 object OptimiseWithPngQuant {
   // Source images larger than this are slow to load in the UI regardless of format
-  val LargeFileThresholdBytes: Long = 5L * 1024 * 1024
+  val LargeFileThresholdBytes: Long = 10L * 1024 * 1024
 }
