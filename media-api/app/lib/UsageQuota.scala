@@ -1,27 +1,30 @@
 package lib
 
-import org.apache.pekko.actor.Scheduler
 import com.gu.mediaservice.lib.FeatureToggle
-import com.gu.mediaservice.model.UsageRights
+import com.gu.mediaservice.lib.instances.InstancesClient
+import com.gu.mediaservice.model.{Instance, UsageRights}
+import org.apache.pekko.actor.Scheduler
 
-import scala.concurrent.{Await, Future}
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.duration._
+import scala.concurrent.{Await, Future}
 import scala.util.Try
 
 case class ImageNotFound() extends Exception("Image not found")
 case class NoUsageQuota() extends Exception("No usage found for this image")
 
-class UsageQuota(config: MediaApiConfig, scheduler: Scheduler, getSupplierQuotaCount: String => Future[SupplierQuotaCount]) {
+class UsageQuota(config: MediaApiConfig, scheduler: Scheduler, getSupplierQuotaCount: (String, Instance) => Future[SupplierQuotaCount], instancesClient: InstancesClient) {
   val quotaStore = new QuotaStore(
     config.quotaStoreConfig.storeKey,
     config.quotaStoreConfig.storeBucket,
-    config
+    config,
+    instancesClient
   )
 
   val usageStore = new UsageStore(
     getSupplierQuotaCount,
-    quotaStore
+    quotaStore,
+    instancesClient
   )
 
   def scheduleUpdates(): Unit = {
@@ -34,7 +37,7 @@ class UsageQuota(config: MediaApiConfig, scheduler: Scheduler, getSupplierQuotaC
     usageStore.stopUpdates()
   }
 
-  def isOverQuota(rights: UsageRights, waitMillis: Int = 100): Boolean = Try {
+  def isOverQuota(rights: UsageRights, waitMillis: Int = 100)(implicit instance: Instance): Boolean = Try {
     Await.result(
       usageStore.getUsageStatusForUsageRights(rights),
       waitMillis.millis)
