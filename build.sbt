@@ -306,7 +306,7 @@ def playProject(projectName: String, port: Int, path: Option[String] = None): Pr
         "-Dpidfile.path=/dev/null",
         s"-Dconfig.file=/opt/docker/conf/application.conf",
         s"-Dlogger.file=/opt/docker/conf/logback.xml",
-        "-XX:+PrintCommandLineFlags", "-XX:MaxRAMPercentage=40"
+        "-XX:+PrintCommandLineFlags", "-XX:MaxRAMPercentage=40", "-XX:-UseBASE64Intrinsics"
       ))
     )
 }
@@ -336,6 +336,6 @@ def playImageLoaderProject(projectName: String, port: Int, path: Option[String] 
         "-Dpidfile.path=/dev/null",
         s"-Dconfig.file=/opt/docker/conf/application.conf",
         s"-Dlogger.file=/opt/docker/conf/logback.xml",
-        "-XX:+PrintCommandLineFlags", "-XX:MaxRAMPercentage=20"
+        "-XX:+PrintCommandLineFlags", "-XX:MaxRAMPercentage=20", "-XX:-UseBASE64Intrinsics"
   )))
 }
