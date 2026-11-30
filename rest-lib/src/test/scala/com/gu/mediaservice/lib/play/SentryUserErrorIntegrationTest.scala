@@ -4,11 +4,13 @@ import com.gu.mediaservice.lib.auth.Authentication.{InnerServicePrincipal, Machi
 import com.gu.mediaservice.lib.auth.provider._
 import com.gu.mediaservice.lib.auth.{ApiAccessor, Authentication, Internal}
 import com.gu.mediaservice.lib.config.{CommonConfig, SentryConfig}
+import com.gu.mediaservice.lib.instances.InstancesClient
+import com.gu.mediaservice.model.Instance
 import io.sentry.{Sentry, SentryEvent}
 import io.sentry.transport.NoOpTransport
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.stream.Materializer
-import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.{any, anyString}
 import org.mockito.Mockito.{mock, when}
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 import org.scalatest.concurrent.ScalaFutures
@@ -17,6 +19,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{Millis, Seconds, Span}
 import play.api.http.{DefaultHttpRequestHandler, HttpConfiguration, HttpRequestHandler}
 import play.api.libs.typedmap.TypedMap
+import play.api.libs.ws.WSRequest
 import play.api.mvc.{EssentialAction, Handler, PlayBodyParsers, RequestHeader, Result, Results}
 import play.api.routing.{HandlerDef, Router}
 import play.api.test.FakeRequest
@@ -67,17 +70,33 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
     super.afterAll()
   }
 
+  // Authentication looks up the user's instances; answer with the FakeRequest's "localhost" instance
+  private def instancesClient(): InstancesClient = {
+    val client = mock(classOf[InstancesClient])
+    when(client.getMyInstances(anyString())(any())).thenReturn(Future.successful(Seq(Instance("localhost"))))
+    client
+  }
+
+  // Authentication only looks up instances for principals carrying a Kinde id
+  private val kindeIdAttributes = TypedMap(ApiKeyAuthenticationProvider.KindeIdKey -> "test-owner")
+
   private def authentication(): Authentication = {
     val userProvider = mock(classOf[UserAuthenticationProvider])
     val apiProvider = mock(classOf[MachineAuthenticationProvider])
     val innerProvider = mock(classOf[InnerServiceAuthenticationProvider])
     when(userProvider.loginLink).thenReturn(DisableLoginLink)
+    when(userProvider.onBehalfOf(any(classOf[Authentication.Principal]))).thenReturn(Right(identity[WSRequest] _))
+    when(apiProvider.onBehalfOf(any(classOf[Authentication.Principal]))).thenReturn(Right(identity[WSRequest] _))
     when(apiProvider.authenticateRequest(any(classOf[RequestHeader]))).thenAnswer { invocation =>
       val request = invocation.getArgument[RequestHeader](0)
       if (request.headers.get("X-Test-Machine").isDefined)
         Authenticated(MachinePrincipal(
           ApiAccessor("machine-name", Internal),
-          TypedMap(ApiKeyAuthenticationProvider.ApiKeyHeader -> ("X-Gu-Media-Key" -> "secret"))
+          // machine principals are only allowed onto the instance recorded against their API key
+          TypedMap(
+            ApiKeyAuthenticationProvider.ApiKeyInstance -> "localhost",
+            ApiKeyAuthenticationProvider.ApiKeyHeader -> ("X-Gu-Media-Key" -> "secret")
+          )
         ))
       else NotAuthenticated
     }
@@ -85,8 +104,8 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
       val request = invocation.getArgument[RequestHeader](0)
       request.headers.get("X-Test-User") match {
         case Some("before-authentication-error") => throw new IllegalStateException("authentication failed")
-        case Some("grace@example.com") => GracePeriod(UserPrincipal("Test", "User", "grace@example.com"))
-        case Some(email) => Authenticated(UserPrincipal("Test", "User", email))
+        case Some("grace@example.com") => GracePeriod(UserPrincipal("Test", "User", "grace@example.com", kindeIdAttributes))
+        case Some(email) => Authenticated(UserPrincipal("Test", "User", email, kindeIdAttributes))
         case None => NotAuthenticated
       }
     }
@@ -97,6 +116,7 @@ class SentryUserErrorIntegrationTest extends AnyFunSuite with Matchers with Scal
     }
     new Authentication(
       mock(classOf[CommonConfig]), AuthenticationProviders(userProvider, apiProvider, innerProvider),
+      instancesClient(),
       PlayBodyParsers().default, ec
     )
   }

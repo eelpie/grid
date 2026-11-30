@@ -3,6 +3,8 @@ package controllers
 import com.gu.mediaservice.lib.auth.Authentication.{OnBehalfOfPrincipal, Principal, UserPrincipal}
 import com.gu.mediaservice.lib.auth.provider._
 import com.gu.mediaservice.lib.auth.{Authentication, Authorisation}
+import com.gu.mediaservice.lib.config.{CommonConfig, Services, SingleHostServices}
+import com.gu.mediaservice.lib.instances.InstancesClient
 import com.gu.mediaservice.lib.config.{CommonConfig, SingleHostServices}
 import lib.{EditsConfig, EditsStore, Notifications}
 import org.apache.pekko.actor.ActorSystem
@@ -36,6 +38,7 @@ class EditsControllerUsageRightsAuthTest extends AnyFunSpec with Matchers with M
     val notifications: Notifications = mock[Notifications]
     val config: EditsConfig = mock[EditsConfig]
     val ws: WSClient = mock[WSClient]
+    val instancesClient: InstancesClient = mock[InstancesClient]
 
     private val services = new SingleHostServices("https://example.com")
     when(config.services).thenReturn(services)
@@ -62,7 +65,7 @@ class EditsControllerUsageRightsAuthTest extends AnyFunSpec with Matchers with M
     when(userProvider.loginLink).thenReturn(DisableLoginLink)
     private val providers = AuthenticationProviders(userProvider, mock[MachineAuthenticationProvider], mock[InnerServiceAuthenticationProvider])
 
-    private val auth = new Authentication(mock[CommonConfig], providers, PlayBodyParsers().default, ec) {
+    private val auth = new Authentication(mock[CommonConfig], providers, instancesClient, PlayBodyParsers().default, ec) {
       override def invokeBlock[A](request: Request[A], block: Authentication.Request[A] => Future[Result]): Future[Result] =
         block(new AuthenticatedRequest(user, request))
       override def getOnBehalfOfPrincipal(principal: Principal): OnBehalfOfPrincipal = identity
@@ -80,30 +83,30 @@ class EditsControllerUsageRightsAuthTest extends AnyFunSpec with Matchers with M
       val f = new Fixture(hasEditMetadata = false, uploadedBy = Some("someone.else@example.com"))
       val result = f.controller.setUsageRights(imageId)(FakeRequest().withBody(validBody))
       status(result) shouldBe FORBIDDEN
-      verify(f.store, never()).jsonAdd(anyString(), anyString(), any())(any())
+      verify(f.store, never()).jsonAdd(anyString(), anyString(), any())(any(), any())
     }
 
     it("is forbidden when the uploader cannot be determined") {
       val f = new Fixture(hasEditMetadata = false, uploadedBy = None)
       val result = f.controller.setUsageRights(imageId)(FakeRequest().withBody(validBody))
       status(result) shouldBe FORBIDDEN
-      verify(f.store, never()).jsonAdd(anyString(), anyString(), any())(any())
+      verify(f.store, never()).jsonAdd(anyString(), anyString(), any())(any(), any())
     }
 
     it("is allowed for a user with EditMetadata") {
       val f = new Fixture(hasEditMetadata = true, uploadedBy = None)
-      when(f.store.jsonAdd(anyString(), anyString(), any())(any())).thenReturn(Future.successful(JsObject.empty))
+      when(f.store.jsonAdd(anyString(), anyString(), any())(any(), any())).thenReturn(Future.successful(JsObject.empty))
       val result = f.controller.setUsageRights(imageId)(FakeRequest().withBody(validBody))
       status(result) should not be FORBIDDEN
-      verify(f.store).jsonAdd(anyString(), anyString(), any())(any())
+      verify(f.store).jsonAdd(anyString(), anyString(), any())(any(), any())
     }
 
     it("is allowed for the uploader without EditMetadata") {
       val f = new Fixture(hasEditMetadata = false, uploadedBy = Some(user.email))
-      when(f.store.jsonAdd(anyString(), anyString(), any())(any())).thenReturn(Future.successful(JsObject.empty))
+      when(f.store.jsonAdd(anyString(), anyString(), any())(any(), any())).thenReturn(Future.successful(JsObject.empty))
       val result = f.controller.setUsageRights(imageId)(FakeRequest().withBody(validBody))
       status(result) should not be FORBIDDEN
-      verify(f.store).jsonAdd(anyString(), anyString(), any())(any())
+      verify(f.store).jsonAdd(anyString(), anyString(), any())(any(), any())
     }
   }
 
@@ -112,23 +115,23 @@ class EditsControllerUsageRightsAuthTest extends AnyFunSpec with Matchers with M
       val f = new Fixture(hasEditMetadata = false, uploadedBy = Some("someone.else@example.com"))
       val result = f.controller.deleteUsageRights(imageId)(FakeRequest())
       status(result) shouldBe FORBIDDEN
-      verify(f.store, never()).removeKey(anyString(), anyString())(any())
+      verify(f.store, never()).removeKey(anyString(), anyString())(any(), any())
     }
 
     it("is allowed for a user with EditMetadata") {
       val f = new Fixture(hasEditMetadata = true, uploadedBy = None)
-      when(f.store.removeKey(anyString(), anyString())(any())).thenReturn(Future.successful(JsObject.empty))
+      when(f.store.removeKey(anyString(), anyString())(any(), any())).thenReturn(Future.successful(JsObject.empty))
       val result = f.controller.deleteUsageRights(imageId)(FakeRequest())
       status(result) should not be FORBIDDEN
-      verify(f.store).removeKey(anyString(), anyString())(any())
+      verify(f.store).removeKey(anyString(), anyString())(any(), any())
     }
 
     it("is allowed for the uploader without EditMetadata") {
       val f = new Fixture(hasEditMetadata = false, uploadedBy = Some(user.email))
-      when(f.store.removeKey(anyString(), anyString())(any())).thenReturn(Future.successful(JsObject.empty))
+      when(f.store.removeKey(anyString(), anyString())(any(), any())).thenReturn(Future.successful(JsObject.empty))
       val result = f.controller.deleteUsageRights(imageId)(FakeRequest())
       status(result) should not be FORBIDDEN
-      verify(f.store).removeKey(anyString(), anyString())(any())
+      verify(f.store).removeKey(anyString(), anyString())(any(), any())
     }
   }
 
@@ -137,15 +140,15 @@ class EditsControllerUsageRightsAuthTest extends AnyFunSpec with Matchers with M
       val f = new Fixture(hasEditMetadata = false, uploadedBy = None)
       val result = f.controller.unsetArchived(imageId)(FakeRequest())
       status(result) shouldBe FORBIDDEN
-      verify(f.store, never()).removeKey(anyString(), anyString())(any())
+      verify(f.store, never()).removeKey(anyString(), anyString())(any(), any())
     }
 
     it("is allowed for a user with ArchiveImages") {
       val f = new Fixture(hasEditMetadata = true, uploadedBy = None)
-      when(f.store.removeKey(anyString(), anyString())(any())).thenReturn(Future.successful(JsObject.empty))
+      when(f.store.removeKey(anyString(), anyString())(any(), any())).thenReturn(Future.successful(JsObject.empty))
       val result = f.controller.unsetArchived(imageId)(FakeRequest())
       status(result) should not be FORBIDDEN
-      verify(f.store).removeKey(anyString(), anyString())(any())
+      verify(f.store).removeKey(anyString(), anyString())(any(), any())
     }
   }
 }

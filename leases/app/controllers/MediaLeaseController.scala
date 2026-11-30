@@ -1,19 +1,20 @@
 package controllers
 
-import java.util.UUID
-
 import com.gu.mediaservice.GridClient
 import com.gu.mediaservice.lib.argo._
 import com.gu.mediaservice.lib.argo.model._
-import com.gu.mediaservice.lib.auth._
 import com.gu.mediaservice.lib.auth.Authentication.Principal
 import com.gu.mediaservice.lib.auth.Permissions.EditMetadata
+import com.gu.mediaservice.lib.auth._
+import com.gu.mediaservice.lib.config.InstanceForRequest
+import com.gu.mediaservice.model.Instance
 import com.gu.mediaservice.model.leases.{LeasesByMedia, MediaLease}
 import lib.{LeaseNotifier, LeaseStore, LeasesConfig}
 import play.api.libs.json._
 import play.api.libs.ws.WSClient
 import play.api.mvc._
 
+import java.util.UUID
 import scala.concurrent.{ExecutionContext, Future}
 
 case class AppIndex(name: String,
@@ -26,13 +27,15 @@ object AppIndex {
 class MediaLeaseController(auth: Authentication, store: LeaseStore, config: LeasesConfig, notifications: LeaseNotifier,
                           authorisation: Authorisation, ws: WSClient,
                           override val controllerComponents: ControllerComponents)(implicit val ec: ExecutionContext)
-  extends BaseController with ArgoHelpers {
+  extends BaseController with ArgoHelpers with InstanceForRequest {
 
   private val notFound = respondNotFound("MediaLease not found")
   private val gridClient = GridClient(config.services, config.rootUri)(ws)
 
-  private def getUploader(imageId: String, user: Principal): Future[Option[String]] =
+  private def getUploader(imageId: String, user: Principal, instance: Instance): Future[Option[String]] = {
+    implicit val i: Instance = instance
     gridClient.getUploadedBy(imageId, auth.getOnBehalfOfPrincipal(user))
+  }
 
   private def authorisedForEditMetadataOrIsUploader[A](mediaId: String, request: Authentication.Request[A])
                                    (block: => Future[Result]): Future[Result] =
@@ -44,19 +47,19 @@ class MediaLeaseController(auth: Authentication, store: LeaseStore, config: Leas
     if (mediaLeases.forall(_.mediaId == mediaId)) block
     else Future.successful(respondError(BadRequest, "validation-error", "Lease mediaId must match the URL image ID"))
 
-  private val indexResponse = {
+  private def indexResponse()(instance: Instance) = {
     val appIndex = AppIndex("media-leases", "Media leases service", Map())
     val indexLinks =  List(
-      Link("leases", s"${config.rootUri}/leases/{id}"),
-      Link("by-media-id", s"${config.rootUri}/leases/media/{id}"))
+      Link("leases", s"${config.rootUri(instance)}/leases/{id}"),
+      Link("by-media-id", s"${config.rootUri(instance)}/leases/media/{id}"))
     respond(appIndex, indexLinks)
   }
 
-  private def clearLease(id: String) = store.get(id).collect { case Some(lease) =>
-    store.delete(id).map { _ => notifications.sendRemoveLease(lease.mediaId, id)}
+  private def clearLease(id: String)(implicit instance: Instance) = store.get(id).collect { case Some(lease) =>
+    store.delete(id).map { _ => notifications.sendRemoveLease(lease.mediaId, id, instance)}
   }.flatten
 
-  private def clearLeases(id: String) = store.getForMedia(id).flatMap { leases =>
+  private def clearLeases(id: String)(implicit instance: Instance) = store.getForMedia(id).flatMap { leases =>
     Future.sequence(leases.map(_.id).collect {
       case Some(id) => clearLease(id)
     })
@@ -68,7 +71,7 @@ class MediaLeaseController(auth: Authentication, store: LeaseStore, config: Leas
   private def prepareLeaseForSave(mediaLease: MediaLease, userId: Option[String]): MediaLease =
     mediaLease.prepareForSave.copy(id = Some(UUID.randomUUID().toString), leasedBy = userId)
 
-  private def addLease(mediaLease: MediaLease, userId: Option[String]) = {
+  private def addLease(mediaLease: MediaLease, userId: Option[String])(implicit instance: Instance) = {
     val lease = prepareLeaseForSave(mediaLease, userId)
     if (lease.isSyndication) {
       for {
@@ -78,31 +81,32 @@ class MediaLeaseController(auth: Authentication, store: LeaseStore, config: Leas
       } yield replacement
     } else {
       store.put(lease).map { _ =>
-        notifications.sendAddLease(lease)
+        notifications.sendAddLease(lease, instance)
       }
     }
   }
 
-  private def addLeases(mediaLeases: List[MediaLease], userId: Option[String]) = {
+  private def addLeases(mediaLeases: List[MediaLease], userId: Option[String])(implicit instance: Instance) = {
     val preparedMediaLeases = mediaLeases.map(prepareLeaseForSave(_, userId))
     store.putAll(preparedMediaLeases).map { _ =>
-      preparedMediaLeases.map(notifications.sendAddLease)
+      preparedMediaLeases.map(lease => notifications.sendAddLease(lease, instance))
     }
   }
 
-  private def replaceLeases(mediaLeases: List[MediaLease], imageId: String, userId: Option[String]) = {
+  private def replaceLeases(mediaLeases: List[MediaLease], imageId: String, userId: Option[String])(implicit instance: Instance) = {
     val preparedMediaLeases = mediaLeases.map(prepareLeaseForSave(_, userId))
     for {
       _ <- clearLeases(imageId)
       _ <- store.putAll(preparedMediaLeases)
     } yield {
-      notifications.sendAddLeases(preparedMediaLeases, imageId)
+      notifications.sendAddLeases(preparedMediaLeases, imageId, instance)
     }
   }
 
-  def index = auth { _ => indexResponse }
+  def index = auth { request => indexResponse()(instanceOf(request)) }
 
   def postLease = auth.async(parse.json) { implicit request =>
+    implicit val instance: Instance = instanceOf(request)
     request.body.validate[MediaLease] match {
       case JsSuccess(mediaLease, _) =>
         authorisedForEditMetadataOrIsUploader(mediaLease.mediaId, request) {
@@ -115,6 +119,7 @@ class MediaLeaseController(auth: Authentication, store: LeaseStore, config: Leas
   }
 
   def addLeasesForMedia(id: String) = auth.async(parse.json) { implicit request =>
+    implicit val instance: Instance = instanceOf(request)
     request.body.validate[List[MediaLease]] match {
       case JsSuccess(mediaLeases, _) =>
         validateMediaIds(mediaLeases, id) {
@@ -128,11 +133,12 @@ class MediaLeaseController(auth: Authentication, store: LeaseStore, config: Leas
   }
 
   def deleteLease(id: String) = auth.async { implicit request =>
+    implicit val instance: Instance = instanceOf(request)
     store.get(id).flatMap {
       case Some(lease) =>
         authorisedForEditMetadataOrIsUploader(lease.mediaId, request) {
           store.delete(id).map { _ =>
-            notifications.sendRemoveLease(lease.mediaId, id)
+            notifications.sendRemoveLease(lease.mediaId, id, instanceOf(request))
             Accepted
           }
         }
@@ -140,13 +146,14 @@ class MediaLeaseController(auth: Authentication, store: LeaseStore, config: Leas
     }
   }
 
-  def getLease(id: String) = auth.async { _ =>
+  def getLease(id: String) = auth.async { request =>
+    implicit val instance: Instance = instanceOf(request)
     for { leases <- store.get(id) } yield {
       leases.foldLeft(notFound)((_, lease) => respond[MediaLease](
           uri = config.leaseUri(id),
           data = lease,
           links = lease.id
-            .map(config.mediaApiLink)
+            .map(id => config.mediaApiLink(id))
             .toList
         ))
     }
@@ -155,6 +162,7 @@ class MediaLeaseController(auth: Authentication, store: LeaseStore, config: Leas
 
   def deleteLeasesForMedia(id: String) = auth.async { implicit request =>
     authorisedForEditMetadataOrIsUploader(id, request) {
+      implicit val instance: Instance = instanceOf(request)
       clearLeases(id).map(_ => Accepted)
     }
   }
@@ -162,6 +170,7 @@ class MediaLeaseController(auth: Authentication, store: LeaseStore, config: Leas
   def validateLeases(leases: List[MediaLease]) = leases.count { _.isSyndication } <= 1
 
   def replaceLeasesForMedia(id: String) = auth.async(parse.json) { implicit request =>
+    implicit val instance: Instance = instanceOf(request)
     request.body.validate[List[MediaLease]].fold(
       errors => Future.successful(badRequest(errors)),
       mediaLeases => {
@@ -178,7 +187,8 @@ class MediaLeaseController(auth: Authentication, store: LeaseStore, config: Leas
     )
   }
 
-  def getLeasesForMedia(id: String) = auth.allowInnerService.async { _ =>
+  def getLeasesForMedia(id: String) = auth.allowInnerService.async { request =>
+    implicit val instance: Instance = instanceOf(request)
     for { leases <- store.getForMedia(id) } yield {
       respond[LeasesByMedia](
         uri = config.leasesMediaUri(id),

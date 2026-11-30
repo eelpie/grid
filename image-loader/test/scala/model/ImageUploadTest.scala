@@ -74,7 +74,7 @@ class ImageUploadTest extends AsyncFunSuite with Matchers with MockitoSugar {
     )
 
     val tempFile = ResourceHelpers.fileAt(fileName)
-    val ul = UploadInfo(None)
+    val ul = UploadInfo(None, None)
 
     val uploadRequest = UploadRequest(
       imageId = randomId,
@@ -83,7 +83,8 @@ class ImageUploadTest extends AsyncFunSuite with Matchers with MockitoSugar {
       uploadTime = DateTime.now(),
       uploadedBy = "uploadedBy",
       identifiers = Map(),
-      uploadInfo = ul
+      uploadInfo = ul,
+      Instance("an-instance"),
     )
 
     val futureImage = Uploader.uploadAndStoreImage(

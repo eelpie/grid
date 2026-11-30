@@ -14,6 +14,10 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.{Await, Future}
 
 class ElasticSearchTest extends ElasticSearchTestBase {
+
+  override val instance: Instance = Instance(id = UUID.randomUUID().toString)
+  implicit val i: Instance = instance
+
   "Elasticsearch" - {
      implicit val logMarker: LogMarker = MarkerMap()
 
@@ -96,10 +100,10 @@ class ElasticSearchTest extends ElasticSearchTestBase {
             fileMetadata = Some(FileMetadata(xmp = Map(scalarMappedField -> Json.obj("Notes" -> "details"))))
           )
 
-          Await.result(ES.directInsert(objectImage, ES.imagesCurrentAlias), fiveSeconds)
-          Await.result(ES.directInsert(scalarImage, ES.imagesCurrentAlias), fiveSeconds)
-          Await.result(ES.directInsert(scalarMappedImage, ES.imagesCurrentAlias), fiveSeconds)
-          Await.result(ES.directInsert(objectForScalarMappingImage, ES.imagesCurrentAlias), fiveSeconds)
+          Await.result(ES.directInsert(objectImage, ES.imagesCurrentAlias(instance)), fiveSeconds)
+          Await.result(ES.directInsert(scalarImage, ES.imagesCurrentAlias(instance)), fiveSeconds)
+          Await.result(ES.directInsert(scalarMappedImage, ES.imagesCurrentAlias(instance)), fiveSeconds)
+          Await.result(ES.directInsert(objectForScalarMappingImage, ES.imagesCurrentAlias(instance)), fiveSeconds)
 
           reloadedImage(scalarImageId).get.fileMetadata.xmp.contains(objectMappedField) shouldBe false
           reloadedImage(scalarToObjectImageId).get.fileMetadata.xmp.contains(scalarMappedField) shouldBe false
@@ -834,11 +838,11 @@ class ElasticSearchTest extends ElasticSearchTestBase {
         }
 
         "when migration alias also exists, but does not contain doc to be updated" in {
-          ES.assignAliasTo(migrationIndexName, ES.imagesMigrationAlias)
+          ES.assignAliasTo(migrationIndexName(instance), ES.imagesMigrationAlias(instance))
           val id = UUID.randomUUID().toString
           val photog = StaffPhotographer("Tom Jenkins", "The Guardian")
           val image = createImage(id, photog)
-          Await.result(ES.directInsert(image, ES.imagesCurrentAlias), fiveSeconds)
+          Await.result(ES.directInsert(image, ES.imagesCurrentAlias(instance)), fiveSeconds)
 
           val updateDoc = """
             |{
@@ -853,7 +857,7 @@ class ElasticSearchTest extends ElasticSearchTestBase {
             indexName => s"update $id for $indexName"
           ), fiveSeconds)
 
-          val getRequest = get(ES.imagesCurrentAlias, id)
+          val getRequest = get(ES.imagesCurrentAlias(instance), id)
           val result = ES.executeAndLog(getRequest, "").await.result
 
           result.found shouldBe true
@@ -862,12 +866,12 @@ class ElasticSearchTest extends ElasticSearchTestBase {
 
           requestedImage.identifiers shouldEqual Map("test" -> "done")
 
-          ES.removeAliasFrom(migrationIndexName, ES.imagesMigrationAlias)
+          ES.removeAliasFrom(migrationIndexName(instance), ES.imagesMigrationAlias(instance))
         }
 
         "when migration index contains doc, both are updated" in {
-          ES.assignAliasTo(migrationIndexName, ES.imagesMigrationAlias)
-          ES.refreshAndRetrieveMigrationStatus()
+          ES.assignAliasTo(migrationIndexName(instance), ES.imagesMigrationAlias(instance))
+          ES.refreshAndRetrieveMigrationStatus(instance)
 
           val id = UUID.randomUUID().toString
           val photog = StaffPhotographer("Tom Jenkins", "The Guardian")
@@ -888,19 +892,19 @@ class ElasticSearchTest extends ElasticSearchTestBase {
           ), fiveSeconds)
 
           // check update done in current index
-          val getRequestCurrent = get(ES.imagesCurrentAlias, id)
+          val getRequestCurrent = get(ES.imagesCurrentAlias(instance), id)
           val resultCurrent = ES.executeAndLog(getRequestCurrent, "").await.result
 
           resultCurrent.found shouldBe true
 
           val requestedImageCurrentJson = Json.parse(resultCurrent.sourceAsString)
 
-          (requestedImageCurrentJson \ "esInfo").as[EsInfo].migration.get.migratedTo shouldBe Some(migrationIndexName)
+          (requestedImageCurrentJson \ "esInfo").as[EsInfo].migration.get.migratedTo shouldBe Some(migrationIndexName(instance))
 
           requestedImageCurrentJson.as[Image].identifiers shouldEqual Map("test" -> "done")
 
           // check update also done in migration index
-          val getRequestMigration = get(ES.imagesMigrationAlias, id)
+          val getRequestMigration = get(ES.imagesMigrationAlias(instance), id)
           val resultMigration = ES.executeAndLog(getRequestMigration, "").await.result
 
           resultMigration.found shouldBe true
@@ -911,51 +915,52 @@ class ElasticSearchTest extends ElasticSearchTestBase {
 
           requestedImageMigrationJson.as[Image].identifiers shouldEqual Map("test" -> "done")
 
-          ES.removeAliasFrom(migrationIndexName, ES.imagesMigrationAlias)
-          ES.refreshAndRetrieveMigrationStatus()
+          ES.removeAliasFrom(migrationIndexName(instance), ES.imagesMigrationAlias(instance))
+          ES.refreshAndRetrieveMigrationStatus(instance)
         }
       }
 
       "deletes" - {
         "from current index when migration is running and doc is missing from migration index" in {
-          ES.assignAliasTo(migrationIndexName, ES.imagesMigrationAlias)
-          ES.refreshAndRetrieveMigrationStatus()
+          ES.assignAliasTo(migrationIndexName(instance), ES.imagesMigrationAlias(instance))
+          ES.refreshAndRetrieveMigrationStatus(instance)
           try {
             val id = UUID.randomUUID().toString
             val image = createImage(id, StaffPhotographer("Tom Jenkins", "The Guardian"))
             // bypass migrationAwareIndexImage so deleteImage hits a 404 on the migration index
-            Await.result(ES.directInsert(image, ES.imagesCurrentAlias), fiveSeconds)
-            ES.client.execute(refreshIndex(ES.imagesCurrentAlias)).futureValue
+            Await.result(ES.directInsert(image, ES.imagesCurrentAlias(instance)), fiveSeconds)
+            ES.client.execute(refreshIndex(ES.imagesCurrentAlias(instance))).futureValue
 
             Await.result(ES.deleteImage(id), fiveSeconds)
 
-            ES.executeAndLog(get(ES.imagesCurrentAlias, id), "").await.result.found shouldBe false
+            ES.executeAndLog(get(ES.imagesCurrentAlias(instance), id), "").await.result.found shouldBe false
           } finally {
-            ES.removeAliasFrom(migrationIndexName, ES.imagesMigrationAlias)
-            ES.refreshAndRetrieveMigrationStatus()
+            ES.removeAliasFrom(migrationIndexName(instance), ES.imagesMigrationAlias(instance))
+            ES.refreshAndRetrieveMigrationStatus(instance)
           }
         }
 
         "when migration index contains doc, both are deleted" in {
-          ES.assignAliasTo(migrationIndexName, ES.imagesMigrationAlias)
-          ES.refreshAndRetrieveMigrationStatus()
+          ES.assignAliasTo(migrationIndexName(instance), ES.imagesMigrationAlias(instance))
+          ES.refreshAndRetrieveMigrationStatus(instance)
           try {
             val id = UUID.randomUUID().toString
             val image = createImage(id, StaffPhotographer("Tom Jenkins", "The Guardian"))
             Await.result(ES.migrationAwareIndexImage(id, image, now), fiveSeconds)
-            ES.client.execute(refreshIndex(ES.imagesCurrentAlias)).futureValue
+            ES.client.execute(refreshIndex(ES.imagesCurrentAlias(instance))).futureValue
 
             Await.result(ES.deleteImage(id), fiveSeconds)
 
-            ES.executeAndLog(get(ES.imagesCurrentAlias, id), "").await.result.found shouldBe false
-            ES.executeAndLog(get(ES.imagesMigrationAlias, id), "").await.result.found shouldBe false
+            ES.executeAndLog(get(ES.imagesCurrentAlias(instance), id), "").await.result.found shouldBe false
+            ES.executeAndLog(get(ES.imagesMigrationAlias(instance), id), "").await.result.found shouldBe false
           } finally {
-            ES.removeAliasFrom(migrationIndexName, ES.imagesMigrationAlias)
-            ES.refreshAndRetrieveMigrationStatus()
+            ES.removeAliasFrom(migrationIndexName(instance), ES.imagesMigrationAlias(instance))
+            ES.refreshAndRetrieveMigrationStatus(instance)
           }
         }
       }
     }
   }
   private def now = DateTime.now(DateTimeZone.UTC)
+
 }

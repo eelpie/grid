@@ -1,9 +1,13 @@
 package lib.kinesis
 
+import com.gu.mediaservice.GridClient
+import com.gu.mediaservice.lib.auth.Authentication
 import com.gu.mediaservice.lib.elasticsearch.{ElasticNotFoundException, Running}
+import com.gu.mediaservice.lib.events.UsageEvents
 import com.gu.mediaservice.lib.logging.{GridLogging, LogMarker, combineMarkers}
-import com.gu.mediaservice.model.{AddImageLeaseMessage, CreateMigrationIndexMessage, DeleteImageExportsMessage, DeleteImageMessage, DeleteUsagesMessage, ImageMessage, MigrateImageMessage, RemoveImageLeaseMessage, ReplaceImageLeasesMessage, SetImageCollectionsMessage, SoftDeleteImageMessage, UnSoftDeleteImageMessage, ThrallMessage, UpdateImageExportsMessage, UpdateImagePhotoshootMetadataMessage, UpdateImageSyndicationMetadataMessage, UpdateImageUsagesMessage, UpdateImageUserMetadataMessage}
+import com.gu.mediaservice.model.{AddImageLeaseMessage, CreateMigrationIndexMessage, DeleteImageExportsMessage, DeleteImageMessage, DeleteUsagesMessage, ImageMessage, MigrateImageMessage, RemoveImageLeaseMessage, ReplaceImageLeasesMessage, SetImageCollectionsMessage, SoftDeleteImageMessage, ThrallMessage, UnSoftDeleteImageMessage, UpdateImageExportsMessage, UpdateImagePhotoshootMetadataMessage, UpdateImageSyndicationMetadataMessage, UpdateImageUsagesMessage, UpdateImageUserMetadataMessage}
 import com.gu.mediaservice.model.usage.{Usage, UsageNotice}
+import instances.{InstanceMessageSender, InstanceStatusMessage}
 // import all except `Right`, which otherwise shadows the type used in `Either`s
 import com.gu.mediaservice.model.{Right => _, _}
 import com.gu.mediaservice.syntax.MessageSubjects
@@ -25,6 +29,10 @@ class MessageProcessor(
   es: ElasticSearch,
   store: ThrallStore,
   metadataEditorNotifications: MetadataEditorNotifications,
+  gridClient: GridClient,
+  auth: Authentication,
+  instanceMessageSender: InstanceMessageSender,
+  usageEvents: UsageEvents
 ) extends GridLogging with MessageSubjects {
 
   def process(updateMessage: ThrallMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
@@ -49,13 +57,17 @@ class MessageProcessor(
       case message: MigrateImageMessage => migrateImage(message, logMarker)
       case message: UpsertFromProjectionMessage => upsertImageFromProjection(message, logMarker)
       case message: UpdateUsageStatusMessage => updateUsageStatus(message, logMarker)
+      case message: CompleteMigrationMessage => completeMigration(message, logMarker)
       case message: UpdateEmbeddingMessage => updateEmbedding(message, logMarker)
-      case _: CompleteMigrationMessage => completeMigration(logMarker)
+      case message: CreateInstanceMessage => setupNewInstance(message, logMarker)
+      case _ =>
+        logger.info(s"Unmatched ThrallMessage type: ${updateMessage.subject}; ignoring")
+        Future.successful(())
     }
   }
 
   def updateImageUsages(message: UpdateImageUsagesMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
-    implicit val unw: OWrites[UsageNotice] = Json.writes[UsageNotice]
+    implicit val instance: Instance = message.instance
     implicit val lm: LogMarker = combineMarkers(message, logMarker)
     val usages = message.usageNotice.usageJson.as[Seq[Usage]]
     es.updateImageUsages(message.id, usages, message.lastModified).map(_ => ()).recover {
@@ -63,17 +75,20 @@ class MessageProcessor(
     }
   }
 
-  private def indexImage(message: ImageMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] =
-    es.migrationAwareIndexImage(message.id, message.image, message.lastModified)(ec, logMarker).map(_ => ())
+  private def indexImage(message: ImageMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
+    es.migrationAwareIndexImage(message.id, message.image, message.lastModified)(ec, logMarker, instance).map(_ => ())
+  }
 
   private def upsertImageFromProjection(message: UpsertFromProjectionMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
     implicit val implicitLogMarker: LogMarker = logMarker ++ Map("imageId" -> message.id)
 
     // do not write into migration index, even if migration is running; let the standard
     // images-for-migration process find and migrate it. even if it has previously
     // been migrated, this directInsert will wipe out the esInfo marker, requeueing this image
     // for migration.
-    es.directInsert(message.image, es.imagesCurrentAlias)
+    es.directInsert(message.image, es.imagesCurrentAlias(instance))
       .map(_ => ())
       .recover {
         case t: Throwable =>
@@ -82,6 +97,7 @@ class MessageProcessor(
   }
 
   private def migrateImage(message: MigrateImageMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
     implicit val implicitLogMarker: LogMarker = logMarker ++ Map("imageId" -> message.id)
     val maybeStart = message.maybeImageWithVersion match {
       case Left(errorMessage) =>
@@ -101,7 +117,7 @@ class MessageProcessor(
         Future.failed(VersionComparisonFailure(s"Version comparison failed for image id: ${image.id} -> current = $currentVersion, expected = $expectedVersion"))
       }
     }.flatMap(
-      image => es.directInsert(image, es.imagesMigrationAlias).transform {
+      image => es.directInsert(image, es.imagesMigrationAlias(instance)).transform {
         case s@Success(_) => s
         case Failure(exception) => Failure(InsertImageFailure(exception.toString))
       }
@@ -122,34 +138,59 @@ class MessageProcessor(
     }
   }
 
-  private def updateImageExports(message: UpdateImageExportsMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] =
-    es.updateImageExports(message.id, message.crops, message.lastModified)(ec, logMarker).map(_ => ())
+  private def updateImageExports(message: UpdateImageExportsMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
+    es.updateImageExports(message.id, message.crops, message.lastModified)(ec, logMarker, instance).map(_ => ())
+  }
 
-  private def deleteImageExports(message: DeleteImageExportsMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] =
-    es.deleteImageExports(message.id, message.lastModified)(ec, logMarker).map(_ => ())
+  private def deleteImageExports(message: DeleteImageExportsMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
+    es.deleteImageExports(message.id, message.lastModified)(ec, logMarker, instance).map(_ => ())
+  }
 
-  private def softDeleteImage(message: SoftDeleteImageMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] =
-    es.applySoftDelete(message.id, message.softDeletedMetadata, message.lastModified)(ec, logMarker).map(_ => ())
+  private def softDeleteImage(message: SoftDeleteImageMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
+    es.applySoftDelete(message.id, message.softDeletedMetadata, message.lastModified)(ec, logMarker, instance).map{_ =>
+      usageEvents.softDelete(instance = message.instance, image = message.id)
+      ()
+    }
+  }
 
-  private def unSoftDeleteImage(message: UnSoftDeleteImageMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] =
-    es.applyUnSoftDelete(message.id, message.lastModified)(ec, logMarker).map(_ => ())
+  private def unSoftDeleteImage(message: UnSoftDeleteImageMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
+    es.applyUnSoftDelete(message.id, message.lastModified)(ec, logMarker, instance).map{_ =>
+      usageEvents.unsoftDelete(instance = message.instance, image = message.id)
+      ()
+    }
+  }
 
-  private def updateImageUserMetadata(message: UpdateImageUserMetadataMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] =
-    es.applyImageMetadataOverride(message.id, message.edits, message.lastModified)(ec, logMarker).map(_ => ())
+  private def updateImageUserMetadata(message: UpdateImageUserMetadataMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
+    es.applyImageMetadataOverride(message.id, message.edits, message.lastModified)(ec, logMarker, instance).map(_ => ())
+  }
 
-  private def replaceImageLeases(message: ReplaceImageLeasesMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] =
-    es.replaceImageLeases(message.id, message.leases, message.lastModified)(ec, logMarker).map(_ => ())
+  private def replaceImageLeases(message: ReplaceImageLeasesMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
+    es.replaceImageLeases(message.id, message.leases, message.lastModified)(ec, logMarker, instance).map(_ => ())
+  }
 
-  private def addImageLease(message: AddImageLeaseMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] =
-    es.addImageLease(message.id, message.lease, message.lastModified)(ec, logMarker).map(_ => ())
+  private def addImageLease(message: AddImageLeaseMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
+    es.addImageLease(message.id, message.lease, message.lastModified)(ec, logMarker, instance).map(_ => ())
+  }
 
-  private def removeImageLease(message: RemoveImageLeaseMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] =
-    es.removeImageLease(message.id, Some(message.leaseId), message.lastModified)(ec, logMarker).map(_ => ())
+  private def removeImageLease(message: RemoveImageLeaseMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
+    es.removeImageLease(message.id, Some(message.leaseId), message.lastModified)(ec, logMarker, instance).map(_ => ())
+  }
 
-  private def setImageCollections(message: SetImageCollectionsMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] =
-    es.setImageCollections(message.id, message.collections, message.lastModified)(ec, logMarker).map(_ => ())
+  private def setImageCollections(message: SetImageCollectionsMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
+    es.setImageCollections(message.id, message.collections, message.lastModified)(ec, logMarker, instance).map(_ => ())
+  }
 
   private def deleteImage(message: DeleteImageMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
     implicit val marker: LogMarker = logMarker ++ imageIdMarker(ImageId(message.id))
     // if we cannot delete the image as it's "protected", succeed and delete
     // the message anyway.
@@ -163,21 +204,28 @@ class MessageProcessor(
         store.deletePNG(message.id)
       ))
       _ <- es.forceDeleteImage(message.id)
-    } yield ()).recover {
+
+    } yield {
+      usageEvents.deleteImage(instance = message.instance, image = message.id)
+    }).recover {
       case ImageNotDeletable =>
         logger.info(marker, "Could not delete image")
     }
   }
 
-  private def deleteAllUsages(message: DeleteUsagesMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] =
-    es.deleteAllImageUsages(message.id, message.lastModified)(ec, logMarker).map(_ => ())
+  private def deleteAllUsages(message: DeleteUsagesMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
+    es.deleteAllImageUsages(message.id, message.lastModified)(ec, logMarker, instance).map(_ => ())
+  }
 
   private def deleteSingleUsage(message: DeleteSingleUsageMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
-    es.deleteSingleImageUsage(message.id, message.usageId, message.lastModified)(ec, logMarker).map(_ => ())
+    implicit val instance: Instance = message.instance
+    es.deleteSingleImageUsage(message.id, message.usageId, message.lastModified)(ec, logMarker, instance).map(_ => ())
   }
 
   private def updateUsageStatus(message: UpdateUsageStatusMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
-      implicit val lm: LogMarker = combineMarkers(message, logMarker)
+    implicit val instance: Instance = message.instance
+    implicit val lm: LogMarker = combineMarkers(message, logMarker)
       val usage = message.usageNotice.usageJson.as[Seq[Usage]]
       es.updateUsageStatus(message.id, usage, message.lastModified).map(_ => ()).recover {
         case ElasticNotFoundException => ()
@@ -185,10 +233,12 @@ class MessageProcessor(
   }
 
   private def updateEmbedding(message: UpdateEmbeddingMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
-    es.updateEmbedding(message.id, message.embedding, message.lastModified)(ec, logMarker).map(_ => ())
+    implicit val instance: Instance = message.instance
+    es.updateEmbedding(message.id, message.embedding, message.lastModified)(ec, logMarker, instance).map(_ => ())
   }
 
   def upsertSyndicationRightsOnly(message: UpdateImageSyndicationMetadataMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
     implicit val marker: LogMarker = logMarker ++ imageIdMarker(ImageId(message.id))
     es.getImage(message.id).flatMap {
       case Some(image) =>
@@ -202,21 +252,42 @@ class MessageProcessor(
   }
 
   def updateImagePhotoshoot(message: UpdateImagePhotoshootMetadataMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
     implicit val marker: LogMarker = logMarker ++ imageIdMarker(ImageId(message.id))
     for {
       imageOpt <- es.getImage(message.id)
       prevPhotoshootOpt = imageOpt.flatMap(_.userMetadata.flatMap(_.photoshoot))
-      _ <- updateImageUserMetadata(UpdateImageUserMetadataMessage(message.id, message.lastModified, message.edits), logMarker)
+      _ <- updateImageUserMetadata(UpdateImageUserMetadataMessage(message.id, message.lastModified, message.edits, message.instance), logMarker)
     } yield logger.info(marker, s"Moved image ${message.id} from $prevPhotoshootOpt to ${message.edits.photoshoot}")
   }
 
   def createMigrationIndex(message: CreateMigrationIndexMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
     Future {
-      es.startMigration(message.newIndexName)(logMarker)
+      es.startMigration(message.newIndexName)(logMarker, instance)
     }
   }
 
-  def completeMigration(logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+  def completeMigration(message: CompleteMigrationMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    implicit val instance: Instance = message.instance
     es.completeMigration(logMarker)
   }
+
+  private def setupNewInstance(message: CreateInstanceMessage, logMarker: LogMarker)(implicit ec: ExecutionContext): Future[Unit] = {
+    val instance = message.instance
+    logger.info("Ensuring indexes for create instance message: " + instance.id)
+    Future.successful {
+      es.ensureIndexExistsAndAliasAssigned(alias = es.imagesCurrentAlias(instance), index = instance.id + "_index")
+    }.flatMap { _ =>
+      logger.info("Creating Home collection for new instance: " + instance.id)
+      implicit val i: Instance = instance
+      gridClient.createCollection("Home", auth.innerServiceCall).map { maybeCreated: Option[Collection] =>
+        logger.info(s"Created collection for new instance ${instance.id}: $maybeCreated")
+        // Notify instances service that this instance can be marked as ready to use
+        logger.info(s"Sending instance ready message for ${instance.id}")
+        instanceMessageSender.send(InstanceStatusMessage(instance = instance.id, status = "ready"))
+      }
+    }
+  }
+
 }

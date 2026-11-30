@@ -6,7 +6,10 @@ import com.gu.mediaservice.lib.auth.provider._
 import com.gu.mediaservice.lib.auth.{Authentication, Authorisation, SimplePermission}
 import com.gu.mediaservice.lib.aws.S3Object
 import com.gu.mediaservice.lib.config.{CommonConfig, SingleHostServices}
+import com.gu.mediaservice.lib.events.UsageEvents
+import com.gu.mediaservice.lib.instances.InstancesClient
 import com.gu.mediaservice.lib.logging.LogMarker
+import com.gu.mediaservice.model.Instance
 import lib._
 import lib.storage.ImageLoaderStore
 import model.{Projector, Uploader}
@@ -21,6 +24,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatestplus.mockito.MockitoSugar
 import play.api.inject.ApplicationLifecycle
 import play.api.libs.crypto.CookieSigner
+import play.api.libs.typedmap.TypedMap
 import play.api.libs.ws.WSRequest
 import play.api.mvc.RequestHeader
 import play.api.test.FakeRequest
@@ -35,6 +39,15 @@ class DerivativeUploadAuthTest extends AnyFunSuite with Matchers with MockitoSug
   private implicit val actorSystem: ActorSystem = ActorSystem("DerivativeUploadAuthTest")
   private implicit val materializer: Materializer = SystemMaterializer(actorSystem).materializer
   private implicit val timeout: Timeout = Timeout(10.seconds)
+
+  // Authentication calls the landing service for the user's instances; answer with the FakeRequest's "localhost" instance
+  private val instancesClient = {
+    val client = mock[InstancesClient]
+    when(client.getMyInstances(anyString())(any[ExecutionContext])).thenReturn(Future.successful(Seq(Instance("localhost"))))
+    client
+  }
+
+  private val usageEvents = mock[UsageEvents]
 
   override protected def afterAll(): Unit = {
     Await.result(actorSystem.terminate(), 10.seconds)
@@ -52,11 +65,11 @@ class DerivativeUploadAuthTest extends AnyFunSuite with Matchers with MockitoSug
 
     val userProvider = new UserAuthenticationProvider {
       override def authenticateRequest(request: RequestHeader): AuthenticationStatus =
-        Authenticated(UserPrincipal("Test", "User", "test@example.com"))
+        Authenticated(UserPrincipal("Test", "User", "test@example.com", TypedMap(ApiKeyAuthenticationProvider.KindeIdKey -> "test-owner")))
       override def sendForAuthentication: Option[RequestHeader => Future[play.api.mvc.Result]] = None
       override def sendForAuthenticationCallback: Option[(RequestHeader, Option[AuthenticationProvider.RedirectUri]) => Future[play.api.mvc.Result]] = None
       override def flushToken: Option[(RequestHeader, play.api.mvc.Result) => play.api.mvc.Result] = None
-      override def onBehalfOf(principal: Principal): Either[String, WSRequest => WSRequest] = Left("Not authenticated")
+      override def onBehalfOf(principal: Principal): Either[String, WSRequest => WSRequest] = Right(identity)
     }
 
     val machineProvider = new MachineAuthenticationProvider {
@@ -65,9 +78,11 @@ class DerivativeUploadAuthTest extends AnyFunSuite with Matchers with MockitoSug
     }
     val commonConfig = mock[CommonConfig]
     when(commonConfig.services).thenReturn(new SingleHostServices("https://example.test"))
+    when(commonConfig.myInstancesEndpoint).thenReturn("https://example.test/instances/my")
     val auth = new Authentication(
       commonConfig,
       AuthenticationProviders(userProvider, machineProvider, new InnerServiceAuthenticationProvider(mock[CookieSigner], "test")),
+      instancesClient,
       controllerComponents.parsers.default,
       executionContext
     )
@@ -84,7 +99,6 @@ class DerivativeUploadAuthTest extends AnyFunSuite with Matchers with MockitoSug
       store,
       None,
       mock[UploadStatusTable],
-      mock[Notifications],
       config,
       uploader,
       None,
@@ -93,6 +107,8 @@ class DerivativeUploadAuthTest extends AnyFunSuite with Matchers with MockitoSug
       mock[GridClient],
       authorisation,
       mock[ImageLoaderMetrics],
+      usageEvents,
+      instancesClient,
       mock[ApplicationLifecycle]
     )(executionContext, materializer)
   }
@@ -189,7 +205,9 @@ class DerivativeUploadAuthTest extends AnyFunSuite with Matchers with MockitoSug
         anyString(),
         any[Map[String, String]],
         any[org.joda.time.DateTime],
-        any[Option[String]]
+        any[Option[String]],
+        any[Instance],
+        any[Boolean]
       )(any[ExecutionContext], any[LogMarker])).thenReturn(Future.failed(new java.io.IOException("upload failed")))
       val config = mock[ImageLoaderConfig]
       when(config.tempDir).thenReturn(temporaryDirectory.toFile)
@@ -217,7 +235,7 @@ class DerivativeUploadAuthTest extends AnyFunSuite with Matchers with MockitoSug
         anyString(),
         any[Map[String, String]],
         any[java.io.File]
-      )(any[LogMarker])).thenReturn(Future.successful(mock[S3Object]))
+      )(any[LogMarker], any[Instance])).thenReturn(Future.successful(mock[S3Object]))
 
       val request = FakeRequest(POST, "/enqueueDerivativeImage")
         .withBody(ByteString.empty)

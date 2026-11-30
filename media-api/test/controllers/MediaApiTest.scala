@@ -5,9 +5,11 @@ import com.gu.mediaservice.lib.auth.provider._
 import com.gu.mediaservice.lib.auth.{Authentication, Authorisation, SimplePermission}
 import com.gu.mediaservice.lib.aws.{Embedder, S3, ThrallMessageSender, UpdateMessage}
 import com.gu.mediaservice.lib.config.{CommonConfig, SingleHostServices}
+import com.gu.mediaservice.lib.events.UsageEvents
+import com.gu.mediaservice.lib.instances.InstancesClient
 import com.gu.mediaservice.lib.logging.LogMarker
 import com.gu.mediaservice.lib.metadata.SoftDeletedMetadataTable
-import com.gu.mediaservice.model.{Image, ImageStatusRecord, NoRights}
+import com.gu.mediaservice.model.{Image, ImageStatusRecord, Instance, NoRights}
 import lib.elasticsearch.{ElasticSearch, Fixtures}
 import lib.querysyntax.Parser
 import lib.{ImageResponse, MediaApiConfig, MediaApiMetrics, PreviewContentApi}
@@ -49,6 +51,7 @@ class MediaApiTest extends AnyFunSpec with Matchers with MockitoSugar with Scala
         mock[MachineAuthenticationProvider],
         mock[InnerServiceAuthenticationProvider]
       ),
+      mock[InstancesClient],
       components.parsers.default,
       ec
     ) {
@@ -58,8 +61,8 @@ class MediaApiTest extends AnyFunSpec with Matchers with MockitoSugar with Scala
 
     when(config.domainRoot).thenReturn("example.com")
     when(config.aiSearchEmbeddingCacheMaxSize).thenReturn(10)
-    when(config.services).thenReturn(new SingleHostServices("example.com"))
-    when(es.getImageById(any[String])(any[ExecutionContext], any[LogMarker]))
+    when(config.services).thenReturn(new SingleHostServices("localhost"))
+    when(es.getImageById(any[String])(any[ExecutionContext], any[LogMarker], any[Instance]))
       .thenReturn(Future.successful(Some(image)))
     when(response.canBeDeleted(any[Image])).thenReturn(true)
     when(authorisation.isUploaderOrHasPermission(any[Principal], any[String], any[SimplePermission]))
@@ -68,7 +71,7 @@ class MediaApiTest extends AnyFunSpec with Matchers with MockitoSugar with Scala
 
     val controller = new MediaApi(
       auth, sender, statusTable, es, response, config, mock[PreviewContentApi],
-      components, mock[S3], mock[MediaApiMetrics], mock[WSClient], authorisation, mock[Embedder]
+      components, mock[S3], mock[MediaApiMetrics], mock[WSClient], authorisation, mock[Option[Embedder]], mock[UsageEvents]
     )
 
     def delete(): Future[Result] =

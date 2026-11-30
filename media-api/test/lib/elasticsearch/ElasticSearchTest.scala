@@ -6,6 +6,7 @@ import com.gu.mediaservice.lib.auth.Authentication.{MachinePrincipal, Principal}
 import com.gu.mediaservice.lib.auth.{ApiAccessor, Internal, ReadOnly, Syndication}
 import com.gu.mediaservice.lib.config.GridConfigResources
 import com.gu.mediaservice.lib.elasticsearch.{ElasticSearchAliases, ElasticSearchConfig, ElasticSearchExecutions}
+import com.gu.mediaservice.lib.instances.InstancesClient
 import com.gu.mediaservice.lib.logging.{LogMarker, MarkerMap}
 import com.gu.mediaservice.model._
 import com.gu.mediaservice.model.leases.{DenySyndicationLease, LeasesByMedia}
@@ -27,15 +28,16 @@ import play.api.mvc.Security.AuthenticatedRequest
 import play.api.test.FakeRequest
 
 import java.net.URI
+import java.util.UUID
 import scala.concurrent.duration._
 import scala.concurrent.{Await, Future}
 import scala.concurrent.ExecutionContext.Implicits.global
 
 class ElasticSearchTest extends ElasticSearchTestBase with Eventually with ElasticSearchExecutions with MockitoSugar {
 
-  implicit val request: AuthenticatedRequest[AnyContent, Principal] = mock[AuthenticatedRequest[AnyContent, Principal]]
+  implicit val instance: Instance = Instance(UUID.randomUUID().toString)
 
-  private val index = "images"
+  private val index = instance.id + "_index"
 
   private val applicationLifecycle = new ApplicationLifecycle {
     override def addStopHook(hook: () => Future[_]): Unit = {}
@@ -60,7 +62,7 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
   )
 
 
-  private lazy val ES = new ElasticSearch(mediaApiConfig, mediaApiMetrics, elasticConfig, () => List.empty, mock[Scheduler])
+  private lazy val ES = new ElasticSearch(mediaApiConfig, mediaApiMetrics, elasticConfig, () => List.empty, mock[Scheduler], mock[InstancesClient])
   lazy val client = ES.client
 
   private val expectedNumberOfImages = images.size
@@ -71,12 +73,12 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
   override def beforeAll(): Unit = {
     super.beforeAll()
 
-    ES.ensureIndexExistsAndAliasAssigned()
+    ES.ensureIndexExistsAndAliasAssigned(alias = ES.imagesCurrentAlias(instance), instance.id + "_index")
     purgeTestImages
 
     Await.ready(saveImages(images), 1.minute)
     // allow the cluster to distribute documents... eventual consistency!
-    eventually(timeout(fiveSeconds), interval(oneHundredMilliseconds))(totalImages shouldBe expectedNumberOfImages)
+    eventually(timeout(fiveSeconds), interval(oneHundredMilliseconds))(totalImages(instance) shouldBe expectedNumberOfImages)
   }
 
   override def afterAll(): Unit = purgeTestImages
@@ -154,7 +156,6 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
     describe("persistence identifiers") {
       val identifierImages = Seq(
         "none" -> Map.empty[String, String],
-        "primary" -> Map("picdarUrn" -> "urn-1"),
         "derivative" -> Map(ImageStorageProps.derivativeOfMediaIdsIdentifierKey -> "parent-1"),
         "replaces" -> Map(ImageStorageProps.replacesMediaIdIdentifierKey -> "original-1"),
         "derivative-and-replaces" -> Map(
@@ -162,17 +163,18 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
           ImageStorageProps.replacesMediaIdIdentifierKey -> "original-1"
         )
       ).map { case (suffix, identifiers) =>
-        createImageUploadedInThePast(s"persistence-identifier-$suffix").copy(identifiers = identifiers)
+        val image = createImageUploadedInThePast(s"persistence-identifier-$suffix")
+        // Only feed uploads are reapable, so mark these as feed uploads to isolate the persistence check
+        image.copy(identifiers = identifiers, uploadInfo = image.uploadInfo.copy(isFeedUpload = Some(true)))
       }
 
       def expectMatches(queryText: String, expected: Set[String]): Unit = {
         val identifierConfig = new MediaApiConfig(GridConfigResources(
-          Configuration.from(USED_CONFIGS_IN_TEST ++ MOCK_CONFIG_KEYS.map(_ -> NOT_USED_IN_TEST).toMap ++
-            Map("persistence.identifier" -> "picdarUrn")),
+          Configuration.from(USED_CONFIGS_IN_TEST ++ MOCK_CONFIG_KEYS.map(_ -> NOT_USED_IN_TEST).toMap),
           null,
           applicationLifecycle
         ))
-        val identifierSearch = new ElasticSearch(identifierConfig, mediaApiMetrics, elasticConfig, () => Nil, mock[Scheduler])
+        val identifierSearch = new ElasticSearch(identifierConfig, mediaApiMetrics, elasticConfig, () => Nil, mock[Scheduler], mock[InstancesClient])
         val params = SearchParams(
           tier = Internal,
           length = identifierImages.size,
@@ -188,7 +190,7 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
 
       it("matches images carrying any one of the persistence identifiers") {
         withQuotaImages(identifierImages) {
-          expectMatches("persisted:persistence-identifier", Set("primary", "derivative", "replaces", "derivative-and-replaces"))
+          expectMatches("persisted:persistence-identifier", Set("derivative", "replaces", "derivative-and-replaces"))
         }
       }
 
@@ -251,11 +253,11 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
   private def withQuotaImages[A](images: Seq[Image])(test: => A): A = {
     implicit val logMarker: LogMarker = MarkerMap()
     Await.ready(saveImages(images), 1.minute)
-    eventually(timeout(fiveSeconds), interval(oneHundredMilliseconds))(totalImages shouldBe expectedNumberOfImages + images.size)
+    eventually(timeout(fiveSeconds), interval(oneHundredMilliseconds))(totalImages(instance) shouldBe expectedNumberOfImages + images.size)
     try test finally {
       val deletes = images.map(i => executeAndLog(deleteById(index, i.id).refresh(RefreshPolicy.Immediate), s"Deleting quota test image ${i.id}"))
       Await.ready(Future.sequence(deletes), fiveSeconds)
-      eventually(timeout(fiveSeconds), interval(oneHundredMilliseconds))(totalImages shouldBe expectedNumberOfImages)
+      eventually(timeout(fiveSeconds), interval(oneHundredMilliseconds))(totalImages(instance) shouldBe expectedNumberOfImages)
     }
   }
 
@@ -512,7 +514,7 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
             null,
             applicationLifecycle
           ))
-          val aliasedSearch = new ElasticSearch(aliasConfig, mediaApiMetrics, elasticConfig, () => Nil, mock[Scheduler])
+          val aliasedSearch = new ElasticSearch(aliasConfig, mediaApiMetrics, elasticConfig, () => Nil, mock[Scheduler], mock[InstancesClient])
           val orderedPrint = printPublished.copy(printUsageMetadata = Some(otherMetadata.copy(orderedBy = Some("DESK1"))))
           val digitalSection = digitalPublished.copy(digitalUsageMetadata = Some(DigitalUsageMetadata(
             URI.create("https://example.test/article"), Some("Fixture article"), Some("DESK1")
@@ -571,7 +573,7 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
         null,
         applicationLifecycle
       ))
-      val tickerSearch = new ElasticSearch(tickerConfig, mediaApiMetrics, elasticConfig, () => Nil, mock[Scheduler])
+      val tickerSearch = new ElasticSearch(tickerConfig, mediaApiMetrics, elasticConfig, () => Nil, mock[Scheduler], mock[InstancesClient])
       val ownedIds = Set("usage-search-digital", "usage-search-print", "usage-search-mixed-replaced")
       val ownedRights = StaffPhotographer("Fixture Photographer", "FixtureOrg")
       val ownedImages = usageImages.map { image =>
@@ -583,12 +585,12 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
         try {
           whenReady(tickerSearch.search(searchParams(None, ownedImages)), timeout, interval) { result =>
             result.total shouldBe 9L
-            result.extraCounts.get.tickerCounts("FixtureOrg-owned").value shouldBe 2L
+            result.extraCounts.get.tickerCounts("owned").value shouldBe 2L
           }
           whenReady(tickerSearch.search(searchParams(Some("-usages@platform:print"), ownedImages)), timeout, interval) { result =>
             result.hits.map(_._1) should contain theSameElementsAs Seq("usage-search-none", "usage-search-digital")
             result.total shouldBe 2L
-            result.extraCounts.get.tickerCounts("FixtureOrg-owned").value shouldBe 1L
+            result.extraCounts.get.tickerCounts("owned").value shouldBe 1L
           }
 
           val aiParams = searchParams(Some("sunlight -usages@platform:print"), ownedImages)
@@ -603,7 +605,7 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
           whenReady(tickerSearch.countMatchingFilterWithExtraCounts(Some(filter)), timeout, interval) {
             case (total, counts) =>
               total shouldBe 2L
-              counts.tickerCounts("FixtureOrg-owned").value shouldBe 1L
+              counts.tickerCounts("owned").value shouldBe 1L
           }
         } finally tickerSearch.client.close()
       }
@@ -1196,7 +1198,7 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
       def overQuotaAgencies = List(Agency("Getty Images"), Agency("AP"))
 
       val search = SearchParams(tier = Internal, structuredQuery = List(isUnderQuotaCondition), length = 50)
-      val elasticsearch = new ElasticSearch(mediaApiConfig, mediaApiMetrics, elasticConfig, () => overQuotaAgencies, mock[Scheduler])
+      val elasticsearch = new ElasticSearch(mediaApiConfig, mediaApiMetrics, elasticConfig, () => overQuotaAgencies, mock[Scheduler], mock[InstancesClient])
 
       whenReady(elasticsearch.search(search), timeout, interval) { result => {
         val overQuotaImages = List(
@@ -1227,7 +1229,7 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
         null,
         applicationLifecycle
       ))
-      val search = new ElasticSearch(config, mediaApiMetrics, elasticConfig, () => Nil, mock[Scheduler])
+      val search = new ElasticSearch(config, mediaApiMetrics, elasticConfig, () => Nil, mock[Scheduler], mock[InstancesClient])
       try withQuotaImages(fixtures) {
         expectations.foreach { case (queryText, expected) =>
           withClue(queryText) {
@@ -1397,7 +1399,7 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
     })
   }
 
-  private def totalImages: Long = Await.result(ES.client.execute(ElasticDsl.search(ES.imagesCurrentAlias)).map {
+  private def totalImages(instance: Instance): Long = Await.result(ES.client.execute(ElasticDsl.search(ES.imagesCurrentAlias(instance))).map {
     _.result.totalHits
   }, fiveSeconds)
 
@@ -1407,7 +1409,7 @@ class ElasticSearchTest extends ElasticSearchTestBase with Eventually with Elast
     def deleteImages = executeAndLog(deleteByQuery(index, matchAllQuery()), s"Deleting images")
 
     Await.result(deleteImages, fiveSeconds)
-    eventually(timeout(fiveSeconds), interval(oneHundredMilliseconds))(totalImages shouldBe 0)
+    eventually(timeout(fiveSeconds), interval(oneHundredMilliseconds))(totalImages(instance) shouldBe 0)
   }
 
 }
