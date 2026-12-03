@@ -185,7 +185,7 @@
              ng-if="!ctrl.crop"
              draggable="true"
              ui-drag-data="ctrl.image | asImageDragData">
-          <img ng-class="{'easel__image':true,'easel__image--checkered__background': ctrl.image.data.optimisedPng }"
+          <img class="easel__image"
                crossorigin="anonymous"
                alt="preview of original image"
                ng-src="{{:: ctrl.optimisedImageUri}}"
@@ -203,7 +203,7 @@
                ng-init="extremeAssets = (ctrl.crop | getExtremeAssets)"
                ui-sref="{crop: ctrl.cropKey}">
                 <!-- TODO: Add tracking to crop -->
-                <img class="easel__image easel__image--checkered__background"
+                <img class="easel__image"
                      alt="cropped image"
                      ng-src="{{:: extremeAssets.largest | assetFile}}"
                 />
