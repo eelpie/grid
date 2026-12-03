@@ -41,18 +41,18 @@ RUN apt -y --no-install-suggests install \
 
 # build libvips from source
 WORKDIR /tmp
-RUN wget https://github.com/libvips/libvips/releases/download/v8.18.7/vips-8.18.7.tar.xz
-RUN tar xf vips-8.18.7.tar.xz
-WORKDIR /tmp/vips-8.18.7
+RUN wget https://github.com/libvips/libvips/releases/download/v8.19.0/vips-8.19.0.tar.xz
+RUN tar xf vips-8.19.0.tar.xz
+WORKDIR /tmp/vips-8.19.0
 RUN meson setup build
-WORKDIR /tmp/vips-8.18.7/build
+WORKDIR /tmp/vips-8.19.0/build
 RUN meson compile
 RUN meson test
 RUN meson install
 RUN ldconfig
 
-RUN rm /tmp/vips-8.18.7.tar.xz
-RUN rm -r /tmp/vips-8.18.7/
+RUN rm /tmp/vips-8.19.0.tar.xz
+RUN rm -r /tmp/vips-8.19.0/
 
 # libjemalloc to prevent memory fragmentation
 RUN apt -y --no-install-suggests install \
