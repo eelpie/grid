@@ -1,5 +1,6 @@
 package auth
 
+import com.gu.mediaservice.lib.aws.S3Bucket
 import com.gu.mediaservice.lib.logging.GridLogging
 import com.gu.mediaservice.lib.management.Management
 import com.gu.mediaservice.lib.play.GridComponents
@@ -25,7 +26,7 @@ class AuthComponents(context: Context) extends GridComponents(context, new AuthC
       case Some(secret) =>
         logger.info("Telemetry is enabled")
         AuthTelemetry.start(providers.apiProvider, actorSystem.scheduler, applicationLifecycle) {
-          val bucket = config.configuration.get[String]("authentication.providers.machine.config.authKeyStoreBucket")
+          val bucket = S3Bucket.fromConfig(configuration, "authentication.providers.machine.config.authKeyStoreBucket", config)
           val telemetry = new Telemetry(config, new HMACClient(secret), HttpClient.newHttpClient())
           new DailyTelemetryScheduler(bucket, config, telemetry, secret)
         }
