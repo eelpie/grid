@@ -1,7 +1,7 @@
 package com.gu.mediaservice.lib.telemetry
 
 import com.gu.mediaservice.lib.auth.ApiAccessor
-import com.gu.mediaservice.lib.aws.S3
+import com.gu.mediaservice.lib.aws.{S3, S3Bucket}
 import com.gu.mediaservice.lib.config.CommonConfig
 import com.gu.mediaservice.lib.logging.GridLogging
 import org.apache.pekko.actor.{Cancellable, Scheduler}
@@ -12,7 +12,7 @@ import scala.concurrent.duration._
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.control.NonFatal
 
-class DailyTelemetryScheduler(bucket: String,
+class DailyTelemetryScheduler(bucket: S3Bucket,
                               config: CommonConfig,
                               telemetry: Telemetry,
                               telemetrySecret: String,
@@ -26,7 +26,7 @@ class DailyTelemetryScheduler(bucket: String,
     cancellable = Some(scheduler.scheduleAtFixedRate(Duration.Zero, 1.day)(() => {{
       logger.info("Running daily telemetry scheduler")
       Future {
-        val apiData = fetchAll.values.toList
+        val apiData = fetchAll().values.toList
         logger.info(s"Sending telemetry for ${apiData.size} API keys")
         apiKeyTelemetry.send(apiData)
       }.recover {
@@ -40,14 +40,14 @@ class DailyTelemetryScheduler(bucket: String,
   import software.amazon.awssdk.services.s3.model.GetObjectTaggingRequest
   import scala.jdk.CollectionConverters._
 
-  def objectTags(bucket: String, key: String): Map[String, String] =
-    s3.client.getObjectTagging(
-      GetObjectTaggingRequest.builder().bucket(bucket).key(key).build()
+  def objectTags(bucket: S3Bucket, key: String): Map[String, String] =
+    bucket.client.getObjectTagging(
+      GetObjectTaggingRequest.builder().bucket(bucket.name).key(key).build()
     ).tagSet().asScala.map(t => t.key() -> t.value()).toMap
 
 
-  private def fetchAll: Map[String, ApiKeyData] = {
-    val contents = s3.client.listObjectsV2(ListObjectsV2Request.builder().bucket(bucket).build())
+  private def fetchAll() = {
+    val contents = bucket.client.listObjectsV2(ListObjectsV2Request.builder().bucket(bucket.name).build())
       .contents().asScala.toList
 
     val s3Entity = contents.map( c => S3Entity(c.key(), c.lastModified()))
