@@ -305,8 +305,11 @@ def playImageLoaderProject(projectName: String, port: Int, path: Option[String] 
     .enablePlugins(PlayScala, BuildInfoPlugin, DockerPlugin)
     .dependsOn(restLib)
     .settings(commonSettings ++ buildInfo ++ Seq(
-      dockerBaseImage := "eu.gcr.io/grid-301122/jdk-imageloader:25",
+      dockerBaseImage := "eu.gcr.io/grid-301122/jdk-imageloader-vips:25-8.18.7",
       dockerExposedPorts := Seq(port),
+      dockerCommands ++= Seq(
+        Cmd("ENV", "LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2")
+      ),
       playDefaultPort := port,
 
       bashScriptEnvConfigLocation := Some("/etc/environment"),
@@ -322,6 +325,6 @@ def playImageLoaderProject(projectName: String, port: Int, path: Option[String] 
         "-Dpidfile.path=/dev/null",
         s"-Dconfig.file=/opt/docker/conf/application.conf",
         s"-Dlogger.file=/opt/docker/conf/logback.xml",
-        "-XX:+PrintCommandLineFlags"
+        "-XX:+PrintCommandLineFlags", "-XX:MaxRAMPercentage=20"
   )))
 }
