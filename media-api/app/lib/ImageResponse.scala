@@ -162,8 +162,11 @@ class ImageResponse(config: MediaApiConfig, s3Client: S3, usageQuota: UsageQuota
     val fileMetadataLink = Link("fileMetadata", s"${config.rootUri(instance)}/images/$id/fileMetadata")
     val projectionLink = Link("loader", s"${config.loaderUri(instance)}/images/project/$id")
     val projectionDiffLink = Link("api", s"${config.rootUri(instance)}/images/$id/projection/diff")
+    val moreLikeThisLinkMaybe = image.embedding.flatMap(_.geminiEmbedding2).map { _ =>
+      Link("moreLikeThis", s"${config.rootUri(instance)}/images?q=${URLEncoder.encode(s"similar:$id", "UTF-8")}")
+    }
 
-    editLinkMaybe.toList ++ cropLinkMaybe.toList ++ optimisedPngLinkMaybe.toList ++
+    editLinkMaybe.toList ++ cropLinkMaybe.toList ++ optimisedPngLinkMaybe.toList ++ moreLikeThisLinkMaybe.toList ++
       List(
         optimisedLink, imageLink, usageLink, leasesLink, fileMetadataLink,
         projectionLink, projectionDiffLink)
@@ -482,7 +485,6 @@ class ImageResponse(config: MediaApiConfig, s3Client: S3, usageQuota: UsageQuota
         "collections" -> writes(image.collections.map(collectionsEntity(id, _))),
         "syndicationRights" -> writesOpt(image.syndicationRights),
         "userMetadataLastModified" -> writesOpt(image.userMetadataLastModified),
-        "embedding" -> writes(image.embedding),
       ).collect { case (key, Some(value)) => (key, value) })
     }
   }

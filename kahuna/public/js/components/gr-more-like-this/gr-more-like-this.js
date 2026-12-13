@@ -12,8 +12,7 @@ moreLikeThis.controller('MoreLikeThisCtrl', [
     let ctrl = this;
 
     ctrl.$onInit = () => {
-      const imageHasEmbedding = !!(ctrl.image.data.embedding && ctrl.image.data.embedding.geminiEmbedding2 && ctrl.image.data.embedding.geminiEmbedding2.image);
-      ctrl.showMoreLikeThis = imageHasEmbedding;
+      ctrl.showMoreLikeThis = !!ctrl.image.links?.some(({rel}) => rel === 'moreLikeThis');
       ctrl.getMoreLikeThisQuery = function() {
         return `similar:${ctrl.image.data.id}`;
       };
