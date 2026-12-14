@@ -2,6 +2,7 @@ package model
 
 import _root_.play.api.libs.json._
 import _root_.play.api.libs.ws.WSRequest
+import com.gu.mediaservice.lib.Files.createTempFile
 import com.gu.mediaservice.lib.ImageIngestOperations.{embeddingKeyFromId, fileKeyFromId, optimisedPngKeyFromId}
 import com.gu.mediaservice.lib._
 import com.gu.mediaservice.lib.auth.Authentication
@@ -15,7 +16,7 @@ import com.gu.mediaservice.model.{Embedding, Image, Instance, MimeType, Png, Upl
 import com.gu.mediaservice.{GridClient, ImageDataMerger}
 import lib.imaging.{MimeTypeDetection, NoSuchImageExistsInS3}
 import lib.{DigestedFile, ImageLoaderConfig}
-import model.upload.{OptimiseOps, UploadRequest}
+import model.upload.UploadRequest
 import org.apache.commons.io.IOUtils
 import org.joda.time.{DateTime, DateTimeZone}
 import software.amazon.awssdk.core.ResponseInputStream
@@ -30,8 +31,8 @@ object Projector {
 
   import Uploader.toImageUploadOpsCfg
 
-  def apply(config: ImageLoaderConfig, s3: S3, imageOps: ImageOperations, processor: ImageProcessor, auth: Authentication, maybeEmbedder: Option[Embedder], optimiseOps: OptimiseOps)(implicit ec: ExecutionContext): Projector
-  = new Projector(toImageUploadOpsCfg(config), s3, imageOps, processor, auth, maybeEmbedder, optimiseOps)
+  def apply(config: ImageLoaderConfig, s3: S3, imageOps: ImageOperations, processor: ImageProcessor, auth: Authentication, maybeEmbedder: Option[Embedder])(implicit ec: ExecutionContext): Projector
+  = new Projector(toImageUploadOpsCfg(config), s3, imageOps, processor, auth, maybeEmbedder)
 }
 
 case class S3FileExtractedMetadata(
@@ -83,10 +84,9 @@ class Projector(config: ImageUploadOpsCfg,
                 imageOps: ImageOperations,
                 processor: ImageProcessor,
                 auth: Authentication,
-                maybeEmbedder: Option[Embedder],
-                optimiseOps: OptimiseOps) extends GridLogging with InstanceForRequest {
+                maybeEmbedder: Option[Embedder]) extends GridLogging with InstanceForRequest {
 
-  private val imageUploadProjectionOps = new ImageUploadProjectionOps(config, imageOps, processor, s3, maybeEmbedder, optimiseOps)
+  private val imageUploadProjectionOps = new ImageUploadProjectionOps(config, imageOps, processor, s3, maybeEmbedder)
 
   def projectS3ImageById(imageId: String, tempFile: File, gridClient: GridClient, onBehalfOfFn: WSRequest => WSRequest)
                         (implicit ec: ExecutionContext, logMarker: LogMarker, instance: Instance): Future[Option[Image]] = {
@@ -158,8 +158,7 @@ class ImageUploadProjectionOps(config: ImageUploadOpsCfg,
                                imageOps: ImageOperations,
                                processor: ImageProcessor,
                                s3: S3,
-                               maybeEmbedder: Option[Embedder],
-                               optimiseOps: OptimiseOps
+                               maybeEmbedder: Option[Embedder]
 ) extends GridLogging {
 
   import Uploader.fromUploadRequestShared
@@ -173,17 +172,19 @@ class ImageUploadProjectionOps(config: ImageUploadOpsCfg,
       projectOriginalFileAsS3Model,
       projectThumbnailFileAsS3Model,
       projectOptimisedPNGFileAsS3Model,
+      // Projection indexes the optimised file if there is one in S3, regardless of whether an upload today would create one.
+      // It never creates one because projection never uploads, so the new file would be indexed but not exist in S3.
+      optimisedFileFor = (image, _, tempDir) => fetchOptimisedFile(image.id, tempDir, image.instance),
       // Projection reuses a previously-computed embedding via tryFetchEmbedding below,
       // and projectEmbeddingSourceAsS3Model never uploads the source image, so recreating it here would be wasted work.
       createEmbeddingsSource = (_, _, _) => Future.successful(None),
       projectEmbeddingSourceAsS3Model,
       tryFetchThumbFile = fetchThumbFile,
-      tryFetchOptimisedFile = fetchOptimisedFile,
       tryFetchEmbedding = fetchEmbeddingResult,
       maybeEmbedder = maybeEmbedder,
     )
 
-    fromUploadRequestShared(uploadRequest, dependenciesWithProjectionsOnly, processor, optimiseOps).map(_._1)
+    fromUploadRequestShared(uploadRequest, dependenciesWithProjectionsOnly, processor).map(_._1)
   }
 
   private def projectOriginalFileAsS3Model(storableOriginalImage: StorableOriginalImage) =
@@ -226,11 +227,13 @@ class ImageUploadProjectionOps(config: ImageUploadOpsCfg,
   }
 
   private def fetchOptimisedFile(
-    imageId: String, optimisedMimeType: MimeType, outFile: File, instance: Instance
+    imageId: String, tempDir: File, instance: Instance
   )(implicit ec: ExecutionContext, logMarker: LogMarker): Future[Option[(File, MimeType)]] = {
     val key = optimisedPngKeyFromId(imageId)(instance)
 
-    fetchFile(config.originalFileBucket, key, outFile)
+    createTempFile("optimised-", ".tmp", tempDir).flatMap { outFile =>
+      fetchFile(config.originalFileBucket, key, outFile)
+    }
   }
 
   private def fetchFile(
@@ -241,7 +244,7 @@ class ImageUploadProjectionOps(config: ImageUploadOpsCfg,
     doesFileExist.flatMap {
       case false =>
         logger.warn(logMarker, s"image did not exist in bucket ${bucket.name} at key $key")
-        Future.successful(None) // falls back to creating from original file
+        Future.successful(None)
       case true =>
         val obj = s3.getObject(bucket, key)
         val fos = new FileOutputStream(outFile)

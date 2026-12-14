@@ -1,6 +1,7 @@
 package model
 
 import com.gu.mediaservice.GridClient
+import com.gu.mediaservice.lib.ImageIngestOperations.{fileKeyFromId, optimisedPngKeyFromId}
 import com.gu.mediaservice.lib.auth.Authentication
 import com.gu.mediaservice.lib.aws.S3
 import com.gu.mediaservice.lib.cleanup.ImageProcessor
@@ -9,18 +10,21 @@ import com.gu.mediaservice.lib.logging.{LogMarker, MarkerMap}
 import com.gu.mediaservice.model.{Instance, _}
 import com.gu.mediaservice.model.leases.LeasesByMedia
 import lib.DigestedFile
-import model.upload.OptimiseWithPngQuant
+import model.upload.UploadRequest
 import org.joda.time.{DateTime, DateTimeZone}
-import org.mockito.Mockito.{times, verify, when}
+import org.mockito.ArgumentMatchers.any
+import org.mockito.Mockito.{never, times, verify, when}
 import org.scalatest.concurrent.ScalaFutures
 import org.scalatest.freespec.AnyFreeSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{Millis, Span}
 import org.scalatestplus.mockito.MockitoSugar
 import play.api.libs.json.{JsArray, JsString}
+import software.amazon.awssdk.core.ResponseInputStream
+import software.amazon.awssdk.services.s3.model.GetObjectResponse
 import test.lib.ResourceHelpers
 
-import java.io.File
+import java.io.{File, FileInputStream}
 import java.net.URI
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
@@ -39,9 +43,8 @@ class ProjectorTest extends AnyFreeSpec with Matchers with ScalaFutures with Moc
 
   private val s3 = mock[S3]
   private val auth = mock[Authentication]
-  private val optimiseOps = new OptimiseWithPngQuant(imageOperations)
 
-  private val projector = new Projector(imageUploadOpsConfig, s3, imageOperations, ImageProcessor.identity, auth, maybeEmbedder, optimiseOps)
+  private val projector = new Projector(imageUploadOpsConfig, s3, imageOperations, ImageProcessor.identity, auth, maybeEmbedder)
 
   private implicit val instance: Instance = Instance("an-instance")
 
@@ -229,6 +232,56 @@ class ProjectorTest extends AnyFreeSpec with Matchers with ScalaFutures with Moc
     verify(gridClient, times(1)).getUsages(id, identity)
     verify(gridClient, times(1)).getCrops(id, identity)
 
+  }
+
+  "optimised files" - {
+    implicit val logMarker: LogMarker = MarkerMap()
+    val id = "abcdef123"
+    // A small jpeg; an upload would not create an optimised file for this image
+    val sourceFile = fileAt("getty.jpg")
+
+    def s3Stream(file: File) = new ResponseInputStream(GetObjectResponse.builder().build(), new FileInputStream(file))
+
+    def project(optimisedFileExists: Boolean): (Image, ImageOperations) = {
+      val imageOps = mock[ImageOperations]
+      when(imageOps.getImageInformation(any())(any())).thenReturn(Future.successful((Some(Dimensions(100, 60)), None, None, Map.empty[String, String])))
+
+      val s3 = mock[S3]
+      val thumbKey = fileKeyFromId(id)
+      when(s3.doesObjectExist(imageUploadOpsConfig.thumbBucket, thumbKey)).thenReturn(true)
+      when(s3.getObject(imageUploadOpsConfig.thumbBucket, thumbKey)).thenReturn(s3Stream(sourceFile))
+      val optimisedKey = optimisedPngKeyFromId(id)
+      when(s3.doesObjectExist(imageUploadOpsConfig.originalFileBucket, optimisedKey)).thenReturn(optimisedFileExists)
+      when(s3.getObject(imageUploadOpsConfig.originalFileBucket, optimisedKey)).thenReturn(s3Stream(sourceFile))
+
+      val uploadRequest = UploadRequest(
+        imageId = id,
+        tempFile = sourceFile,
+        mimeType = Some(Jpeg),
+        uploadTime = DateTime.now(),
+        uploadedBy = "test",
+        identifiers = Map.empty,
+        uploadInfo = UploadInfo(),
+        instance = instance,
+      )
+      val ops = new ImageUploadProjectionOps(imageUploadOpsConfig, imageOps, ImageProcessor.identity, s3, maybeEmbedder)
+      (ops.projectImageFromUploadRequest(uploadRequest).futureValue(timeout(Span(10000, Millis))), imageOps)
+    }
+
+    "should be indexed when they exist in S3 even if an upload would not create one" in {
+      val (image, _) = project(optimisedFileExists = true)
+
+      image.optimisedPng.map(_.file.getPath).exists(_.endsWith(optimisedPngKeyFromId(id))) shouldBe true
+      image.optimisedPng.flatMap(_.mimeType) shouldBe Some(Jpeg)
+      image.optimisedPng.flatMap(_.size) shouldBe Some(sourceFile.length())
+    }
+
+    "should not be created or indexed when they do not exist in S3" in {
+      val (image, imageOps) = project(optimisedFileExists = false)
+
+      image.optimisedPng shouldBe None
+      verify(imageOps, never()).transformImage(any(), any(), any(), any(), any(), any())(any())
+    }
   }
 
   "S3FileExtractedMetadata" - {
