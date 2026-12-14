@@ -77,6 +77,7 @@ case class ImageUploadOpsDependencies(
   storeOrProjectOriginalFile: StorableOriginalImage => Future[S3Object],
   storeOrProjectThumbFile: StorableThumbImage => Future[S3Object],
   storeOrProjectOptimisedImage: StorableOptimisedImage => Future[S3Object],
+  createOptimisedFile: (BrowserViewableImage, Option[OrientationMetadata], MimeType, File) => Future[Option[(File, MimeType)]],
   createEmbeddingsSource: (BrowserViewableImage, Option[OrientationMetadata], File) => Future[Option[StorableEmbeddingSourceImage]],
   storeEmbeddingSource: Option[StorableEmbeddingSourceImage] => Future[Option[S3Object]],
   tryFetchThumbFile: (String, File, Instance) => Future[Option[(File, MimeType)]] = (_, _, _) => Future.successful(None),
@@ -179,7 +180,7 @@ object Uploader extends GridLogging {
       }
       s3Thumb <- storeOrProjectThumbFile(thumbViewableImage)
       maybeStorableOptimisedImage <- getStorableOptimisedImage(
-      tempDirForRequest, optimiseOps, browserViewableImage, sourceOrientationMetadata, deps.tryFetchOptimisedFile, uploadRequest.instance)
+      tempDirForRequest, optimiseOps, browserViewableImage, sourceOrientationMetadata, deps, uploadRequest.instance)
       // The optimised image may have been downscaled from the source so read its actual dimensions
       optimisedDimensions <- maybeStorableOptimisedImage match {
         case Some(storableOptimisedImage) => deps.imageOps.getImageInformation(storableOptimisedImage.file).map(_._1)
@@ -233,25 +234,23 @@ object Uploader extends GridLogging {
                                          optimiseOps: OptimiseOps,
                                          browserViewableImage: BrowserViewableImage,
                                          orientationMetadata: Option[OrientationMetadata],
-                                         tryFetchOptimisedFile: (String, MimeType, File, Instance) => Future[Option[(File, MimeType)]],
+                                         deps: ImageUploadOpsDependencies,
                                          instance: Instance
   )(implicit ec: ExecutionContext, logMarker: LogMarker): Future[Option[StorableOptimisedImage]] = {
     optimiseOps.shouldOptimise(browserViewableImage).map { optimisedMimeType =>
       for {
         tempFile <- createTempFile("optimisedpng-", optimisedMimeType.fileExtension, tempDir)
-        maybeDownloadedOptimisedFile <- tryFetchOptimisedFile(browserViewableImage.id, optimisedMimeType, tempFile, instance)
-        (optimisedFile, optimisedMimeType) <- {
-          maybeDownloadedOptimisedFile match {
-            case Some(optData) => Future.successful(optData)
-            case None => optimiseOps.toOptimisedFile(browserViewableImage, orientationMetadata, optimisedMimeType, tempDir)
-          }
+        maybeDownloadedOptimisedFile <- deps.tryFetchOptimisedFile(browserViewableImage.id, optimisedMimeType, tempFile, instance)
+        maybeOptimisedFile <- maybeDownloadedOptimisedFile match {
+          case Some(optData) => Future.successful(Some(optData))
+          case None => deps.createOptimisedFile(browserViewableImage, orientationMetadata, optimisedMimeType, tempDir)
         }
-      } yield Some(
+      } yield maybeOptimisedFile.map { case (optimisedFile, optimisedFileMimeType) =>
         browserViewableImage.copy(
           file = optimisedFile,
-          mimeType = optimisedMimeType
+          mimeType = optimisedFileMimeType
         ).asStorableOptimisedImage
-      )
+      }
     }.getOrElse {
       Future.successful(None)
     }
@@ -385,7 +384,9 @@ class Uploader(
 
   private def fromUploadRequest(uploadRequest: UploadRequest)
                                (implicit logMarker: LogMarker, instance: Instance): Future[ImageUpload] = {
-    val sideEffectDependencies = ImageUploadOpsDependencies(toImageUploadOpsCfg(config), imageOps, storeSource, storeThumbnail, storeOptimisedImage, createEmbeddingsSource = createEmbeddingsSource, storeEmbeddingSource, maybeEmbedder = maybeEmbedder, recordThumbnailGenerationDuration = metrics.recordThumbnailGenerationDuration)
+    val sideEffectDependencies = ImageUploadOpsDependencies(toImageUploadOpsCfg(config), imageOps, storeSource, storeThumbnail, storeOptimisedImage,
+      createOptimisedFile = (image, orientationMetadata, mimeType, tempDir) => optimiseOps.toOptimisedFile(image, orientationMetadata, mimeType, tempDir).map(Some(_)),
+      createEmbeddingsSource = createEmbeddingsSource, storeEmbeddingSource, maybeEmbedder = maybeEmbedder, recordThumbnailGenerationDuration = metrics.recordThumbnailGenerationDuration)
     Stopwatch.async("finalImage") {
       val finalImage = fromUploadRequestShared(uploadRequest, sideEffectDependencies, imageProcessor, optimiseOps)
       uploadRequest.identifiers.foreach{

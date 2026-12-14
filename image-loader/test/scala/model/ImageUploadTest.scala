@@ -72,6 +72,7 @@ class ImageUploadTest extends AsyncFunSuite with Matchers with MockitoSugar {
       storeOrProjectOriginalFile = storeOrProjectOriginalFile,
       storeOrProjectThumbFile = storeOrProjectThumbFile,
       storeOrProjectOptimisedImage = storeOrProjectOptimisedPNG,
+      createOptimisedFile = (image, orientationMetadata, mimeType, dir) => new OptimiseWithPngQuant(imageOps).toOptimisedFile(image, orientationMetadata, mimeType, dir).map(Some(_)),
       createEmbeddingsSource = (_, _, _) => Future.successful(None),
       storeEmbeddingSource = storeOrProjectEmbeddingSource,
       maybeEmbedder = None,

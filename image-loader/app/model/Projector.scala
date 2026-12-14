@@ -173,6 +173,9 @@ class ImageUploadProjectionOps(config: ImageUploadOpsCfg,
       projectOriginalFileAsS3Model,
       projectThumbnailFileAsS3Model,
       projectOptimisedPNGFileAsS3Model,
+      // Projection never uploads, so an optimised file created here would be indexed but not exist in S3.
+      // Images with no optimised file in S3 are projected without one.
+      createOptimisedFile = (_, _, _, _) => Future.successful(None),
       // Projection reuses a previously-computed embedding via tryFetchEmbedding below,
       // and projectEmbeddingSourceAsS3Model never uploads the source image, so recreating it here would be wasted work.
       createEmbeddingsSource = (_, _, _) => Future.successful(None),
