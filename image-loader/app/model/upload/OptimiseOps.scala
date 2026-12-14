@@ -80,5 +80,5 @@ class OptimiseWithPngQuant(imageOperations: ImageOperations) extends OptimiseOps
 
 object OptimiseWithPngQuant {
   // Source images larger than this are slow to load in the UI regardless of format
-  val LargeFileThresholdBytes: Long = 5L * 1024 * 1024
+  val LargeFileThresholdBytes: Long = 20L * 1024 * 1024
 }
