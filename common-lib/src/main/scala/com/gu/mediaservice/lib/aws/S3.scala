@@ -248,7 +248,17 @@ class S3(config: CommonConfig) extends GridLogging with ContentDisposition with 
   }
 
   def deleteObject(bucket: S3Bucket, key: String): Unit =
-    bucket.client.deleteObject(DeleteObjectRequest.builder().bucket(bucket.name).key(key).build())
+    try {
+      bucket.client.deleteObject(DeleteObjectRequest.builder().bucket(bucket.name).key(key).build())
+    } catch {
+      // Deleting a missing object succeeds on AWS S3 but is a 404 on GCS; treat it as already deleted on both.
+      // A missing bucket is also a 404, but that is a misconfiguration which needs to be surfaced.
+      case e: S3Exception if e.statusCode() == 404 && !isNoSuchBucket(e) =>
+        logger.info(s"Object $key already absent from bucket ${bucket.name}")
+    }
+
+  private def isNoSuchBucket(e: S3Exception): Boolean =
+    Option(e.awsErrorDetails()).exists(_.errorCode() == "NoSuchBucket")
 
   def deleteObjects(bucket: S3Bucket, keys: List[String]): Map[String, Boolean] = {
     val objects: util.List[ObjectIdentifier] = keys.map { key =>
