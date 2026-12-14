@@ -64,7 +64,7 @@ class ImageLoaderComponents(context: Context) extends GridComponents(context, ne
   val optimiseOps = new OptimiseWithPngQuant(imageOperations)
   val metrics = new ImageLoaderMetrics(config, actorSystem, applicationLifecycle)
   val uploader = new Uploader(store, config, imageOperations, notifications, maybeEmbedder, imageProcessor, gridClient, auth, optimiseOps, metrics)
-  val projector = Projector(config, s3, imageOperations, imageProcessor, auth, maybeEmbedder, optimiseOps)
+  val projector = Projector(config, s3, imageOperations, imageProcessor, auth, maybeEmbedder)
   val quarantineUploader: Option[QuarantineUploader] = config.maybeQuarantineBucket.map(_ =>
     new QuarantineUploader(new QuarantineStore(config), config)
   )
