@@ -1,21 +1,18 @@
 package com.gu.mediaservice.lib.aws
 
+import com.gu.mediaservice.lib.json.JsonByteArrayUtil
+import com.gu.mediaservice.lib.logging.{GridLogging, LogMarker}
+import net.logstash.logback.marker.{LogstashMarker, Markers}
+import play.api.libs.json.Writes
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider
 import software.amazon.awssdk.core.SdkBytes
 import software.amazon.awssdk.regions.Region
-
-import java.nio.ByteBuffer
-import java.util.UUID
-import software.amazon.awssdk.services.kinesis.model.PutRecordRequest
 import software.amazon.awssdk.services.kinesis.KinesisClient
-import com.gu.mediaservice.lib.json.JsonByteArrayUtil
-import com.gu.mediaservice.model.usage.UsageNotice
-import net.logstash.logback.marker.{LogstashMarker, Markers}
-import play.api.libs.json.{JodaWrites, Json, Writes}
-import com.gu.mediaservice.lib.logging.{GridLogging, LogMarker}
-import org.joda.time.DateTime
+import software.amazon.awssdk.services.kinesis.model.PutRecordRequest
 
 import java.net.URI
+import java.nio.ByteBuffer
+import java.util.UUID
 
 case class KinesisSenderConfig(
   override val awsRegion: Region,
@@ -34,9 +31,6 @@ class Kinesis(config: KinesisSenderConfig) extends GridLogging{
 
   def publish[T <: LogMarker](message: T)(implicit messageWrites: Writes[T]): Unit = {
     val partitionKey = UUID.randomUUID().toString
-
-    implicit val yourJodaDateWrites: Writes[DateTime] = JodaWrites.JodaDateTimeWrites
-    implicit val unw: Writes[UsageNotice] = Json.writes[UsageNotice]
 
     val payload = JsonByteArrayUtil.toByteArray(message)
 
