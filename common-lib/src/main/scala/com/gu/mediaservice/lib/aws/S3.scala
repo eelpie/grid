@@ -225,6 +225,11 @@ class S3(config: CommonConfig) extends GridLogging with ContentDisposition with 
     S3Metadata(meta)
   }
 
+  def getObjectTags(bucket: S3Bucket, key: Key): Map[String, String] =
+    bucket.client.getObjectTagging(
+      GetObjectTaggingRequest.builder().bucket(bucket.name).key(key).build()
+    ).tagSet().asScala.map(t => t.key() -> t.value()).toMap
+
   def syncFindKey(bucket: S3Bucket, prefixName: String): Option[Key] = {
     val req = ListObjectsV2Request.builder().bucket(bucket.name).prefix(s"$prefixName-").build()
     val objects = bucket.client.listObjectsV2(req).contents().asScala.toList
