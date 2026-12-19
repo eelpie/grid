@@ -5,7 +5,6 @@ import com.gu.mediaservice.lib.aws.{S3, S3Bucket}
 import com.gu.mediaservice.lib.config.CommonConfig
 import com.gu.mediaservice.lib.logging.GridLogging
 import org.apache.pekko.actor.{Cancellable, Scheduler}
-import software.amazon.awssdk.services.s3.model.ListObjectsV2Request
 
 import java.time.Instant
 import scala.concurrent.duration._
@@ -25,8 +24,8 @@ class DailyTelemetryScheduler(bucket: S3Bucket,
   def start(scheduler: Scheduler): Unit = {
     cancellable = Some(scheduler.scheduleAtFixedRate(Duration.Zero, 1.day)(() => {{
       logger.info("Running daily telemetry scheduler")
-      Future {
-        val apiData = fetchAll().values.toList
+      fetchAll().map { keys =>
+        val apiData = keys.values.toList
         logger.info(s"Sending telemetry for ${apiData.size} API keys")
         apiKeyTelemetry.send(apiData)
       }.recover {
@@ -35,39 +34,28 @@ class DailyTelemetryScheduler(bucket: S3Bucket,
     }}))
   }
 
-  case class S3Entity(key: String, lastModified: Instant)
+  private def fetchAll(): Future[Map[String, ApiKeyData]] =
+    s3.listPaginating(bucket, None).map { objects =>
+      (for {
+        s3Object <- objects
+        lastModified <- s3Object.metadata.objectMetadata.lastModified
+        key = bucket.keyFromURL(s3Object.uri)
+        content <- s3.getObjectAsString(bucket, key)
+        apiKeyData <- toApiKeyData(key, content, lastModified.toDate.toInstant)
+      } yield content -> apiKeyData).toMap
+    }
 
-  import software.amazon.awssdk.services.s3.model.GetObjectTaggingRequest
-  import scala.jdk.CollectionConverters._
-
-  def objectTags(bucket: S3Bucket, key: String): Map[String, String] =
-    bucket.client.getObjectTagging(
-      GetObjectTaggingRequest.builder().bucket(bucket.name).key(key).build()
-    ).tagSet().asScala.map(t => t.key() -> t.value()).toMap
-
-
-  private def fetchAll() = {
-    val contents = bucket.client.listObjectsV2(ListObjectsV2Request.builder().bucket(bucket.name).build())
-      .contents().asScala.toList
-
-    val s3Entity = contents.map( c => S3Entity(c.key(), c.lastModified()))
-
-    s3Entity.flatMap(e => {
-      s3.getObjectAsString(bucket, e.key).flatMap { k =>
-        val tags = objectTags(bucket, e.key)
-
-        val version = tags.getOrElse("schema", "v1")
-        val ttl = tags.get("ttl")
-        try {
-          val accessor = ApiAccessor(k)
-          Some(k -> ApiKeyData(accessor, e.lastModified, version, ttl))
-        } catch {
-          case NonFatal(_) =>
-            logger.error("Skipping invalid API key configuration in telemetry")
-            None
-        }
-      }
-    }).toMap
+  private def toApiKeyData(key: String, content: String, lastModified: Instant): Option[ApiKeyData] = {
+    val tags = s3.getObjectTags(bucket, key)
+    val version = tags.getOrElse("schema", "v1")
+    val ttl = tags.get("ttl")
+    try {
+      Some(ApiKeyData(ApiAccessor(content), lastModified, version, ttl))
+    } catch {
+      case NonFatal(_) =>
+        logger.error("Skipping invalid API key configuration in telemetry")
+        None
+    }
   }
 
   def stop(): Unit = cancellable.foreach(_.cancel())
