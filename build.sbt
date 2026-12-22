@@ -141,6 +141,7 @@ lazy val commonLib = project("common-lib").settings(
     "software.amazon.awssdk" % "bedrockruntime" % awsSdkV2Version,
     "software.amazon.awssdk" % "s3vectors" % awsSdkV2Version,
     "software.amazon.awssdk" % "secretsmanager" % awsSdkV2Version,
+    "software.amazon.awssdk" % "sts" % awsSdkV2Version,
     ws,
     "org.testcontainers" % "testcontainers-elasticsearch" % "2.0.2" % Test,
   ),
