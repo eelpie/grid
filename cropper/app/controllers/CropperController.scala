@@ -3,14 +3,15 @@ package controllers
 import _root_.play.api.libs.json._
 import _root_.play.api.mvc.{BaseController, ControllerComponents}
 import com.gu.mediaservice.GridClient
+import com.gu.mediaservice.lib.Files.tempFileFromURL
 import com.gu.mediaservice.lib.argo.ArgoHelpers
 import com.gu.mediaservice.lib.argo.model.Link
 import com.gu.mediaservice.lib.auth.Authentication.Principal
 import com.gu.mediaservice.lib.auth.Permissions.{DeleteCropsOrUsages, PrincipalFilter}
 import com.gu.mediaservice.lib.auth._
-import com.gu.mediaservice.lib.aws.UpdateMessage
+import com.gu.mediaservice.lib.aws.{S3, S3Bucket, UpdateMessage}
 import com.gu.mediaservice.lib.config.InstanceForRequest
-import com.gu.mediaservice.lib.imaging.ExportResult
+import com.gu.mediaservice.lib.imaging.{ExportResult, ImageOperations}
 import com.gu.mediaservice.lib.logging.{LogMarker, MarkerMap}
 import com.gu.mediaservice.lib.play.RequestLoggingFilter
 import com.gu.mediaservice.model._
@@ -19,6 +20,8 @@ import lib._
 import model._
 import org.joda.time.DateTime
 
+import java.io.File
+import java.lang.foreign.Arena
 import java.net.URI
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.control.NonFatal
@@ -32,7 +35,10 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
                         config: CropperConfig,
                         override val controllerComponents: ControllerComponents,
                         authorisation: Authorisation,
-                        gridClient: GridClient)(implicit val ec: ExecutionContext)
+                        gridClient: GridClient,
+                        imageOperations: ImageOperations,
+                        imageBucket: S3Bucket,
+                        s3: S3)(implicit val ec: ExecutionContext)
   extends BaseController with MessageSubjects with ArgoHelpers with MediaApiUrls with InstanceForRequest {
 
   // Stupid name clash between Argo and Play
@@ -62,7 +68,7 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
       val user = httpRequest.user
       val onBehalfOfPrincipal = auth.getOnBehalfOfPrincipal(user)
 
-      executeRequest(exportRequest, user, onBehalfOfPrincipal, httpRequest).map { case (imageId, export) =>
+      executeExportRequest(exportRequest, user, onBehalfOfPrincipal, httpRequest).map { case (imageId, export) =>
 
         val cropJson = Json.toJson(export).as[JsObject]
         val updateMessage = UpdateMessage(subject = UpdateImageExports, id = Some(imageId), crops = Some(Seq(export)), instance = instanceOf(httpRequest))
@@ -100,6 +106,27 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
         Future.successful(respondError(BadRequest, "bad-request", errorMessage))
     }
   }
+
+  def render(id: String) = auth.async { httpRequest =>
+    implicit val instance: Instance = instanceOf(httpRequest)
+    implicit val logMarker: LogMarker = MarkerMap(
+      "requestType" -> "render",
+      "requestId" -> RequestLoggingFilter.getRequestId(httpRequest),
+      "imageId" -> id
+    )
+    val user = httpRequest.user
+    val onBehalfOfPrincipal = auth.getOnBehalfOfPrincipal(user)
+
+    executeRenderRequest(id, onBehalfOfPrincipal).map { case (_, rendering) =>
+      // The rendering is a temp file; delete it once it has been streamed to the caller
+      Ok.sendFile(
+        content = rendering,
+        fileName = _ => Some(s"$id${Jpeg.fileExtension}"),
+        onClose = () => rendering.delete()
+      ).as(Jpeg.name)
+    }
+  }
+
 
   private val canDeleteCrops: PrincipalFilter = authorisation.hasPermissionTo(DeleteCropsOrUsages)
 
@@ -169,7 +196,7 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
     }
   }
 
-  def executeRequest(
+  def executeExportRequest(
     exportRequest: ExportRequest, user: Principal, onBehalfOfPrincipal: Authentication.OnBehalfOfPrincipal,
     request: Authentication.Request[JsValue]
   )(implicit logMarker: LogMarker): Future[(String, Crop)] = {
@@ -194,6 +221,41 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
       finalCrop = Crop.createFromCrop(crop, masterSizing, sizings)
     } yield (id, finalCrop)
   }
+
+  def executeRenderRequest(
+    imageId: String, onBehalfOfPrincipal: Authentication.OnBehalfOfPrincipal
+  )(implicit instance: Instance, logMarker: LogMarker): Future[(String, File)] = {
+    implicit val arena: Arena = Arena.ofShared()
+
+    val imageUri = mediaApiImageUri(imageId)
+
+    for {
+      apiImage <- gridClient.getSourceImage(imageId, onBehalfOfPrincipal)
+      _ <- verify(apiImage.valid, InvalidImage)
+      // Image should always have dimensions, but we want to safely extract the Option
+      // We correct for orientation in the cropper UI; so validate against the oriented dimensions.
+      orientedDimensions = Seq(apiImage.source.orientedDimensions, apiImage.source.dimensions).flatten.headOption
+      dimensions <- ifDefined(orientedDimensions, InvalidImage)
+      fullFrameCropSpec = ExportRequest.toCropSpec(FullExportRequest(imageUri), dimensions, apiImage.source.orientationMetadata)
+      _ <- verify(crops.isWithinImage(fullFrameCropSpec.bounds, dimensions), InvalidCropRequest)
+
+      secureFile = apiImage.source.file
+      key = imageBucket.keyFromURL(secureFile)
+      secureUrl = s3.signUrlTony(imageBucket, key)
+      sourceFile <- tempFileFromURL(secureUrl, "cropSource", ".tmp", config.tempDir)
+
+      image <- imageOperations.cropImage(sourceFile, fullFrameCropSpec.bounds, apiImage.source.orientationMetadata, apiImage.metadata)
+      outputFile = File.createTempFile("rendering-", Jpeg.fileExtension, config.tempDir)
+      rendering = imageOperations.saveImageToFile(image, Jpeg, 85, outputFile)
+    } yield {
+      arena.close()
+      sourceFile.delete()
+      (imageId, rendering)
+    }
+  }
+
+  private def mediaApiImageUri(imageId: String)(implicit instance: Instance): String =
+    s"${config.apiUri(instance)}/images/$imageId"
 
   private def fetchSourceFromApi(uri: String, onBehalfOfPrincipal: Authentication.OnBehalfOfPrincipal)(implicit instance: Instance): Future[SourceImage] = {
     gridClient.getSourceImage(imageIdFrom(uri), onBehalfOfPrincipal)

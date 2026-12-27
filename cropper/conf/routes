@@ -5,6 +5,9 @@ POST    /crops                                        controllers.CropperControl
 GET     /crops/:id                                    controllers.CropperController.getCrops(id: String)
 DELETE  /crops/:id                                    controllers.CropperController.deleteCrops(id: String)
 
+# Renderings
+GET     /images/:id/rendering                         controllers.CropperController.render(id: String)
+
 # Management
 GET     /management/healthcheck                       com.gu.mediaservice.lib.management.Management.healthCheck
 GET     /management/manifest                          com.gu.mediaservice.lib.management.Management.manifest

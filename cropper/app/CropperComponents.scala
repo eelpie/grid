@@ -28,7 +28,7 @@ class CropperComponents(context: Context) extends GridComponents(context, new Cr
 
   private val gridClient = GridClient(config.services, config.services.cropperBaseUri)(wsClient)
 
-  val controller = new CropperController(auth, crops, store, notifications, config, controllerComponents, authorisation, gridClient)
+  val controller = new CropperController(auth, crops, store, notifications, config, controllerComponents, authorisation, gridClient, imageOperations, config.imageBucket, s3)
   val permissionsAwareManagement = new Management(controllerComponents, buildInfo)
 
 

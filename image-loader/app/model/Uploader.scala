@@ -356,11 +356,18 @@ class Uploader(
   }
 
   private def createOptimisedFileIfNeeded(image: BrowserViewableImage, orientationMetadata: Option[OrientationMetadata], tempDir: File)
-                                         (implicit logMarker: LogMarker): Future[Option[(File, MimeType)]] =
+                                         (implicit logMarker: LogMarker): Future[Option[(File, MimeType)]] = {
+    val startNanos = System.nanoTime()
     optimiseOps.shouldOptimise(image) match {
-      case Some(optimisedMimeType) => optimiseOps.toOptimisedFile(image, orientationMetadata, optimisedMimeType, tempDir).map(Some(_))
+      case Some(optimisedMimeType) => {
+        optimiseOps.toOptimisedFile(image, orientationMetadata, optimisedMimeType, tempDir).map(Some(_))
+      }.map { r =>
+        metrics.recordOptimisedImageGenerationDuration(System.nanoTime() - startNanos)
+        r
+      }
       case None => Future.successful(None)
     }
+  }
 
   private def fromUploadRequest(uploadRequest: UploadRequest)
                                (implicit logMarker: LogMarker, instance: Instance): Future[ImageUpload] = {
