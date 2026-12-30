@@ -4,7 +4,7 @@ import com.drew.imaging.ImageProcessingException
 import com.gu.mediaservice.lib._
 import com.gu.mediaservice.lib.aws.{S3Metadata, S3Object, S3ObjectMetadata}
 import com.gu.mediaservice.lib.cleanup.ImageProcessor
-import com.gu.mediaservice.lib.imaging.{ImageOperations, VipsImageOperations}
+import com.gu.mediaservice.lib.imaging.ImageOperations
 import com.gu.mediaservice.lib.logging.LogMarker
 import com.gu.mediaservice.model._
 import lib.imaging.MimeTypeDetection
