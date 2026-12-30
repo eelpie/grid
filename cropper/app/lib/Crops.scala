@@ -45,7 +45,7 @@ class Crops(config: CropperConfig, store: CropStore, imageOperations: ImageOpera
 
       for {
         image <- imageOperations.cropImage(
-          sourceFile, source.bounds, config.tempDir,
+          sourceFile, source.bounds,
           orientationMetadata = orientationMetadata,
           metadata = metadata
         )

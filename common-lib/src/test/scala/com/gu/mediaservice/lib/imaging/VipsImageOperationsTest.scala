@@ -151,7 +151,6 @@ class VipsImageOperationsTest extends AnyFunSpec with Matchers with ScalaFutures
 
       val eventualMasterCrop = vipsImageOperations.cropImage(image,
         Bounds(1000, 600, 2000, 1000),
-        tempDirForOutputFiles,
         None,
         ImageMetadata()
       )
@@ -167,7 +166,6 @@ class VipsImageOperationsTest extends AnyFunSpec with Matchers with ScalaFutures
 
       val eventualMasterCrop = vipsImageOperations.cropImage(image,
         Bounds(0, 0, 5, 4),
-        tempDirForOutputFiles,
         None,
         ImageMetadata()
       )

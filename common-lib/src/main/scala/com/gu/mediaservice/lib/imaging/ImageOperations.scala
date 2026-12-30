@@ -28,7 +28,6 @@ trait ImageOperations {
   def cropImage(
                  sourceFile: File,
                  bounds: Bounds,
-                 tempDir: File,
                  orientationMetadata: Option[OrientationMetadata],
                  metadata: ImageMetadata
                )(implicit logMarker: LogMarker, arena: Arena): Future[VImage]
