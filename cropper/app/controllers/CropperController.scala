@@ -231,7 +231,6 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
 
     for {
       apiImage <- gridClient.getSourceImage(imageId, onBehalfOfPrincipal)
-      _ <- verify(apiImage.valid, InvalidImage)
       // Image should always have dimensions, but we want to safely extract the Option
       // We correct for orientation in the cropper UI; so validate against the oriented dimensions.
       orientedDimensions = Seq(apiImage.source.orientedDimensions, apiImage.source.dimensions).flatten.headOption
