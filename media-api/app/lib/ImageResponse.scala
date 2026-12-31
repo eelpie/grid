@@ -152,6 +152,7 @@ class ImageResponse(config: MediaApiConfig, s3Client: S3, usageQuota: UsageQuota
   def imageLinks(id: String, image: Image, secureUrl: String, securePngUrl: Option[String], withWritePermission: Boolean, valid: Boolean)(implicit instance: Instance): List[Link] = {
     import BoolImplicitMagic.BoolToOption
     val cropLinkMaybe = valid.toOption(Link("crops", s"${config.cropperUri(instance)}/crops/$id"))
+    val renderingLinkMaybe = valid.toOption(Link("rendering", s"${config.cropperUri(instance)}/images/$id/rendering"))
     val editLinkMaybe = withWritePermission.toOption(Link("edits", s"${config.metadataUri(instance)}/metadata/$id"))
     val optimisedPngLinkMaybe = securePngUrl map { case secureUrl => Link("optimisedPng", makeOptimisedPngImgProxyUri(new URI(secureUrl))) }
 
@@ -166,7 +167,7 @@ class ImageResponse(config: MediaApiConfig, s3Client: S3, usageQuota: UsageQuota
       Link("moreLikeThis", s"${config.rootUri(instance)}/images?q=${URLEncoder.encode(s"similar:$id", "UTF-8")}")
     }
 
-    editLinkMaybe.toList ++ cropLinkMaybe.toList ++ optimisedPngLinkMaybe.toList ++ moreLikeThisLinkMaybe.toList ++
+    editLinkMaybe.toList ++ cropLinkMaybe.toList ++ renderingLinkMaybe ++ optimisedPngLinkMaybe.toList ++ moreLikeThisLinkMaybe.toList ++
       List(
         optimisedLink, imageLink, usageLink, leasesLink, fileMetadataLink,
         projectionLink, projectionDiffLink)
