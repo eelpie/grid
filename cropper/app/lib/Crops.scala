@@ -7,6 +7,7 @@ import com.gu.mediaservice.lib.aws.{S3, S3Bucket}
 import com.gu.mediaservice.lib.imaging.{ExportResult, ImageOperations}
 import com.gu.mediaservice.lib.logging.{GridLogging, LogMarker, Stopwatch}
 import com.gu.mediaservice.model._
+import lib.Crops.restrictedMasterCropDimensions
 
 import java.io.File
 import java.lang.foreign.Arena
@@ -196,18 +197,6 @@ class Crops(config: CropperConfig, store: CropStore, imageOperations: ImageOpera
       yield ExportResult(apiImage.id, masterAsset, resizeAssets)
     }
   }
-
-  def restrictedMasterCropDimensions(masterCropDimensions: Dimensions, maxMasterCropSize: Int): Dimensions = {
-    val maxDimensionLength = Seq(masterCropDimensions.width, masterCropDimensions.height).max
-    if (maxDimensionLength > maxMasterCropSize) {
-      val scale = maxMasterCropSize.toDouble / maxDimensionLength.toDouble
-      val scaled = Dimensions(math.round(masterCropDimensions.width.toDouble * scale).toInt, math.round(masterCropDimensions.height.toDouble * scale).toInt)
-      logger.info(s"Scaled oversized master dimensions from $masterCropDimensions to $scaled")
-      scaled
-    } else {
-      masterCropDimensions
-    }
-  }
 }
 
 object Crops extends GridLogging {
@@ -227,5 +216,17 @@ object Crops extends GridLogging {
 
     logger.info(s"Choose crop type for $mediaType, $isGraphic, $hasAlpha: " + decision)
     decision
+  }
+
+  def restrictedMasterCropDimensions(masterCropDimensions: Dimensions, maxMasterCropSize: Int): Dimensions = {
+    val maxDimensionLength = Seq(masterCropDimensions.width, masterCropDimensions.height).max
+    if (maxDimensionLength > maxMasterCropSize) {
+      val scale = maxMasterCropSize.toDouble / maxDimensionLength.toDouble
+      val scaled = Dimensions(math.round(masterCropDimensions.width.toDouble * scale).toInt, math.round(masterCropDimensions.height.toDouble * scale).toInt)
+      logger.info(s"Scaled oversized master dimensions from $masterCropDimensions to $scaled")
+      scaled
+    } else {
+      masterCropDimensions
+    }
   }
 }

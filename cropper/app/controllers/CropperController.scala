@@ -245,8 +245,10 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
       sourceFile <- tempFileFromURL(secureUrl, "cropSource", ".tmp", config.tempDir)
 
       image <- imageOperations.cropImage(sourceFile, fullFrameCropSpec.bounds, apiImage.source.orientationMetadata, apiImage.metadata)
+      resized <- imageOperations.resize(image, Crops.restrictedMasterCropDimensions(dimensions, 2000))
+
       outputFile = File.createTempFile("rendering-", Jpeg.fileExtension, config.tempDir)
-      rendering = imageOperations.saveImageToFile(image, Jpeg, 85, outputFile)
+      rendering = imageOperations.saveImageToFile(resized, Jpeg, 85, outputFile)
     } yield {
       arena.close()
       sourceFile.delete()

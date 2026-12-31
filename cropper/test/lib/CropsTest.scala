@@ -3,6 +3,7 @@ package lib
 import com.gu.mediaservice.lib.aws.{S3, S3Bucket}
 import com.gu.mediaservice.lib.imaging.ImageOperations
 import com.gu.mediaservice.model._
+import lib.Crops.restrictedMasterCropDimensions
 import org.scalatest.funspec.AnyFunSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatestplus.mockito.MockitoSugar
@@ -78,32 +79,31 @@ class CropsTest extends AnyFunSpec with Matchers with MockitoSugar {
   }
 
   describe("restrictedMasterCropDimensions") {
-    val crops = new Crops(config, store, imageOperations, imageBucket, s3)
     val maxMasterCropSize = 4096
 
     it("should leave dimensions smaller than the max size unchanged") {
-      crops.restrictedMasterCropDimensions(Dimensions(2000, 1000), maxMasterCropSize) shouldBe Dimensions(2000, 1000)
+      restrictedMasterCropDimensions(Dimensions(2000, 1000), maxMasterCropSize) shouldBe Dimensions(2000, 1000)
     }
 
     it("should leave dimensions exactly at the max size unchanged") {
-      crops.restrictedMasterCropDimensions(Dimensions(4096, 4096), maxMasterCropSize) shouldBe Dimensions(4096, 4096)
-      crops.restrictedMasterCropDimensions(Dimensions(4096, 3000), maxMasterCropSize) shouldBe Dimensions(4096, 3000)
+      restrictedMasterCropDimensions(Dimensions(4096, 4096), maxMasterCropSize) shouldBe Dimensions(4096, 4096)
+      restrictedMasterCropDimensions(Dimensions(4096, 3000), maxMasterCropSize) shouldBe Dimensions(4096, 3000)
     }
 
     it("should scale an oversized landscape crop so its width is the max size") {
-      crops.restrictedMasterCropDimensions(Dimensions(8192, 6144), maxMasterCropSize) shouldBe Dimensions(4096, 3072)
+      restrictedMasterCropDimensions(Dimensions(8192, 6144), maxMasterCropSize) shouldBe Dimensions(4096, 3072)
     }
 
     it("should scale an oversized portrait crop so its height is the max size") {
-      crops.restrictedMasterCropDimensions(Dimensions(3000, 6000), maxMasterCropSize) shouldBe Dimensions(2048, 4096)
+      restrictedMasterCropDimensions(Dimensions(3000, 6000), maxMasterCropSize) shouldBe Dimensions(2048, 4096)
     }
 
     it("should scale an oversized square crop to the max size on both sides") {
-      crops.restrictedMasterCropDimensions(Dimensions(10000, 10000), maxMasterCropSize) shouldBe Dimensions(4096, 4096)
+      restrictedMasterCropDimensions(Dimensions(10000, 10000), maxMasterCropSize) shouldBe Dimensions(4096, 4096)
     }
 
     it("should use all of the long size") {
-      crops.restrictedMasterCropDimensions(Dimensions(6251, 4167), maxMasterCropSize) shouldBe Dimensions(4096, 2730)
+      restrictedMasterCropDimensions(Dimensions(6251, 4167), maxMasterCropSize) shouldBe Dimensions(4096, 2730)
     }
   }
 }
