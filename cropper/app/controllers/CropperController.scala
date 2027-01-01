@@ -112,6 +112,7 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
     id: String,
     width: Option[Int], height: Option[Int],
     x: Option[Int], y: Option[Int],
+    longestSide: Option[Int]
   ) = auth.async { httpRequest =>
     implicit val instance: Instance = instanceOf(httpRequest)
     implicit val logMarker: LogMarker = MarkerMap(
@@ -128,7 +129,7 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
         Future.successful(respondError(BadRequest, "bad-request", errorMessage))
 
       case Right(exportRequest) =>
-        executeRenderRequest(id, exportRequest, onBehalfOfPrincipal).map { case (_, rendering) =>
+        executeRenderRequest(id, exportRequest, longestSide, onBehalfOfPrincipal).map { case (_, rendering) =>
           // The rendering is a temp file; delete it once it has been streamed to the caller
           Ok.sendFile(
             content = rendering,
@@ -241,7 +242,10 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
   }
 
   def executeRenderRequest(
-    imageId: String, exportRequest: ExportRequest, onBehalfOfPrincipal: Authentication.OnBehalfOfPrincipal
+    imageId: String,
+    exportRequest: ExportRequest,
+    longestSide: Option[Int],
+    onBehalfOfPrincipal: Authentication.OnBehalfOfPrincipal
   )(implicit instance: Instance, logMarker: LogMarker): Future[(String, File)] = {
     implicit val arena: Arena = Arena.ofShared()
 
@@ -261,7 +265,7 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
 
       image <- imageOperations.cropImage(sourceFile, cropSpec.bounds, apiImage.source.orientationMetadata, apiImage.metadata)
       croppedDimensions = Dimensions(cropSpec.bounds.width, cropSpec.bounds.height)
-      resized <- imageOperations.resize(image, Crops.restrictedMasterCropDimensions(croppedDimensions, 2000))
+      resized <- imageOperations.resize(image, Crops.restrictedMasterCropDimensions(croppedDimensions, longestSide.getOrElse(2000)))  // TODO 4096 and skip if not needed
 
       outputFile = File.createTempFile("rendering-", Jpeg.fileExtension, config.tempDir)
       rendering = imageOperations.saveImageToFile(resized, Jpeg, 85, outputFile)
