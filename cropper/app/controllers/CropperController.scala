@@ -24,6 +24,7 @@ import java.io.File
 import java.lang.foreign.Arena
 import java.net.URI
 import scala.concurrent.{ExecutionContext, Future}
+import scala.util.Right
 import scala.util.control.NonFatal
 
 
@@ -107,7 +108,11 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
     }
   }
 
-  def render(id: String) = auth.async { httpRequest =>
+  def render(
+    id: String,
+    width: Option[Int], height: Option[Int],
+    x: Option[Int], y: Option[Int],
+  ) = auth.async { httpRequest =>
     implicit val instance: Instance = instanceOf(httpRequest)
     implicit val logMarker: LogMarker = MarkerMap(
       "requestType" -> "render",
@@ -117,16 +122,29 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
     val user = httpRequest.user
     val onBehalfOfPrincipal = auth.getOnBehalfOfPrincipal(user)
 
-    executeRenderRequest(id, onBehalfOfPrincipal).map { case (_, rendering) =>
-      // The rendering is a temp file; delete it once it has been streamed to the caller
-      Ok.sendFile(
-        content = rendering,
-        fileName = _ => Some(s"$id${Jpeg.fileExtension}"),
-        onClose = () => rendering.delete()
-      ).as(Jpeg.name)
+    // Express the rendering as an ExportRequest as per what cropping does
+    ExportRequest.fromParameters(mediaApiImageUri(id), width, height, x, y) match {
+      case Left(errorMessage) =>
+        Future.successful(respondError(BadRequest, "bad-request", errorMessage))
+
+      case Right(exportRequest) =>
+        executeRenderRequest(id, exportRequest, onBehalfOfPrincipal).map { case (_, rendering) =>
+          // The rendering is a temp file; delete it once it has been streamed to the caller
+          Ok.sendFile(
+            content = rendering,
+            fileName = _ => Some(s"$id${Jpeg.fileExtension}"),
+            onClose = () => rendering.delete()
+          ).as(Jpeg.name)
+        } recover {
+          case InvalidImage =>
+            logger.error(logMarker, InvalidImage.getMessage)
+            respondError(BadRequest, "invalid-image", InvalidImage.getMessage)
+          case InvalidCropRequest =>
+            logger.error(logMarker, InvalidCropRequest.getMessage)
+            respondError(BadRequest, "invalid-crop", InvalidCropRequest.getMessage)
+        }
     }
   }
-
 
   private val canDeleteCrops: PrincipalFilter = authorisation.hasPermissionTo(DeleteCropsOrUsages)
 
@@ -223,11 +241,9 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
   }
 
   def executeRenderRequest(
-    imageId: String, onBehalfOfPrincipal: Authentication.OnBehalfOfPrincipal
+    imageId: String, exportRequest: ExportRequest, onBehalfOfPrincipal: Authentication.OnBehalfOfPrincipal
   )(implicit instance: Instance, logMarker: LogMarker): Future[(String, File)] = {
     implicit val arena: Arena = Arena.ofShared()
-
-    val imageUri = mediaApiImageUri(imageId)
 
     for {
       apiImage <- gridClient.getSourceImage(imageId, onBehalfOfPrincipal)
@@ -235,16 +251,17 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
       // We correct for orientation in the cropper UI; so validate against the oriented dimensions.
       orientedDimensions = Seq(apiImage.source.orientedDimensions, apiImage.source.dimensions).flatten.headOption
       dimensions <- ifDefined(orientedDimensions, InvalidImage)
-      fullFrameCropSpec = ExportRequest.toCropSpec(FullExportRequest(imageUri), dimensions, apiImage.source.orientationMetadata)
-      _ <- verify(crops.isWithinImage(fullFrameCropSpec.bounds, dimensions), InvalidCropRequest)
+      cropSpec = ExportRequest.toCropSpec(exportRequest, dimensions, apiImage.source.orientationMetadata)
+      _ <- verify(crops.isWithinImage(cropSpec.bounds, dimensions), InvalidCropRequest)
 
       secureFile = apiImage.source.file
       key = imageBucket.keyFromURL(secureFile)
       secureUrl = s3.signUrlTony(imageBucket, key)
       sourceFile <- tempFileFromURL(secureUrl, "cropSource", ".tmp", config.tempDir)
 
-      image <- imageOperations.cropImage(sourceFile, fullFrameCropSpec.bounds, apiImage.source.orientationMetadata, apiImage.metadata)
-      resized <- imageOperations.resize(image, Crops.restrictedMasterCropDimensions(dimensions, 2000))
+      image <- imageOperations.cropImage(sourceFile, cropSpec.bounds, apiImage.source.orientationMetadata, apiImage.metadata)
+      croppedDimensions = Dimensions(cropSpec.bounds.width, cropSpec.bounds.height)
+      resized <- imageOperations.resize(image, Crops.restrictedMasterCropDimensions(croppedDimensions, 2000))
 
       outputFile = File.createTempFile("rendering-", Jpeg.fileExtension, config.tempDir)
       rendering = imageOperations.saveImageToFile(resized, Jpeg, 85, outputFile)

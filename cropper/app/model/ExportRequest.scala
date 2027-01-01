@@ -1,11 +1,14 @@
 package model
 
+
 import lib.AspectRatio
 import play.api.libs.functional.syntax._
 import play.api.libs.json._
 import play.api.libs.json.Reads._
 
 import com.gu.mediaservice.model._
+
+import scala.util.Right
 
 
 sealed trait ExportRequest {
@@ -37,6 +40,45 @@ object ExportRequest {
       case _ => JsError("invalid type")
     }
   )
+
+  def fromParameters(
+                      uri: String,
+                      width: Option[Int], height: Option[Int], x: Option[Int], y: Option[Int],
+                    ): Either[String, ExportRequest] = {
+
+    val mayBeWidthAndHeight = for {
+      width <- width
+      height <- height
+    } yield {
+      (width, height)
+    }
+
+    mayBeWidthAndHeight.map { widthAndHeight =>
+      Right(CropRequest(uri, Bounds(0, 0, widthAndHeight._1, widthAndHeight._2), aspectRatio = None))
+    }.getOrElse {
+      Right(FullExportRequest(uri))
+    }
+
+
+
+    /*
+        val suppliedBounds = Seq(x, y, width, height).flatten
+  val inferredType = if (suppliedBounds.nonEmpty) "crop" else "full"
+
+  exportType.getOrElse(inferredType) match {
+    case "full" => Right(FullExportRequest(uri))
+    case "crop" =>
+      (x, y, width, height) match {
+        case _ if !aspectRatio.forall(aspectRatioLike.matches(_)) =>
+          Left("aspectRatio must be in the form width:height")
+        case (Some(x), Some(y), Some(width), Some(height)) =>
+          Right(CropRequest(uri, Bounds(x, y, width, height), aspectRatio))
+        case _ =>
+          Left("x, y, width and height are all required for a crop")
+      }
+    case _ => Left("invalid type")
+     */
+  }
 
   def boundsFill(dimensions: Dimensions): Bounds = Bounds(0, 0, dimensions.width, dimensions.height)
 

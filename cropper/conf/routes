@@ -6,7 +6,7 @@ GET     /crops/:id                                    controllers.CropperControl
 DELETE  /crops/:id                                    controllers.CropperController.deleteCrops(id: String)
 
 # Renderings
-GET     /rendering/:id                                controllers.CropperController.render(id: String)
+GET     /rendering/:id                                controllers.CropperController.render(id: String, width: Option[Int], height: Option[Int], x: Option[Int], y: Option[Int])
 
 # Management
 GET     /management/healthcheck                       com.gu.mediaservice.lib.management.Management.healthCheck
