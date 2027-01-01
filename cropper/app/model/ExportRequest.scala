@@ -54,7 +54,8 @@ object ExportRequest {
     }
 
     mayBeWidthAndHeight.map { widthAndHeight =>
-      Right(CropRequest(uri, Bounds(0, 0, widthAndHeight._1, widthAndHeight._2), aspectRatio = None))
+      val requestedBounds = Bounds(x.getOrElse(0), y.getOrElse(0), widthAndHeight._1, widthAndHeight._2)
+      Right(CropRequest(uri, requestedBounds, aspectRatio = None))
     }.getOrElse {
       Right(FullExportRequest(uri))
     }
