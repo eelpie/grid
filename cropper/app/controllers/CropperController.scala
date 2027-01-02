@@ -42,6 +42,10 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
                         s3: S3)(implicit val ec: ExecutionContext)
   extends BaseController with MessageSubjects with ArgoHelpers with MediaApiUrls with InstanceForRequest {
 
+  // The output formats which ImageOperations.saveImageToFile can write
+  val supportedRenderingMimeTypes: List[MimeType] = List(Jpeg, Png, Avif)
+
+
   // Stupid name clash between Argo and Play
   import com.gu.mediaservice.lib.argo.model.{Action => ArgoAction}
 
@@ -112,7 +116,8 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
     id: String,
     width: Option[Int], height: Option[Int],
     x: Option[Int], y: Option[Int],
-    longestSide: Option[Int]
+    longestSide: Option[Int],
+    mimeType: Option[MimeType]
   ) = auth.async { httpRequest =>
     implicit val instance: Instance = instanceOf(httpRequest)
     implicit val logMarker: LogMarker = MarkerMap(
@@ -123,19 +128,25 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
     val user = httpRequest.user
     val onBehalfOfPrincipal = auth.getOnBehalfOfPrincipal(user)
 
+    val outputMimeType = mimeType.getOrElse(Jpeg)
+
     // Express the rendering as an ExportRequest as per what cropping does
     ExportRequest.fromParameters(mediaApiImageUri(id), width, height, x, y) match {
       case Left(errorMessage) =>
         Future.successful(respondError(BadRequest, "bad-request", errorMessage))
 
+      case Right(_) if !supportedRenderingMimeTypes.contains(outputMimeType) =>
+        val supported = supportedRenderingMimeTypes.map(_.name).mkString(", ")
+        Future.successful(respondError(BadRequest, "unsupported-mime-type", s"Cannot render as ${outputMimeType.name}; supported types are: $supported"))
+
       case Right(exportRequest) =>
-        executeRenderRequest(id, exportRequest, longestSide, onBehalfOfPrincipal).map { case (_, rendering) =>
+        executeRenderRequest(id, exportRequest, longestSide, outputMimeType, onBehalfOfPrincipal).map { case (_, rendering) =>
           // The rendering is a temp file; delete it once it has been streamed to the caller
           Ok.sendFile(
             content = rendering,
-            fileName = _ => Some(s"$id${Jpeg.fileExtension}"),
+            fileName = _ => Some(s"$id${outputMimeType.fileExtension}"),
             onClose = () => rendering.delete()
-          ).as(Jpeg.name)
+          ).as(outputMimeType.name)
         } recover {
           case InvalidImage =>
             logger.error(logMarker, InvalidImage.getMessage)
@@ -245,6 +256,7 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
     imageId: String,
     exportRequest: ExportRequest,
     longestSide: Option[Int],
+    outputMimeType: MimeType,
     onBehalfOfPrincipal: Authentication.OnBehalfOfPrincipal
   )(implicit instance: Instance, logMarker: LogMarker): Future[(String, File)] = {
     for {
@@ -268,8 +280,8 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
           croppedDimensions = Dimensions(cropSpec.bounds.width, cropSpec.bounds.height)
           resized <- imageOperations.resize(image, Crops.restrictedMasterCropDimensions(croppedDimensions, longestSide.getOrElse(Crops.maxMasterCropSize)))  // TODO 4096 and skip if not needed
         } yield {
-          val outputFile = File.createTempFile("rendering-", Jpeg.fileExtension, config.tempDir)
-          imageOperations.saveImageToFile(resized, Jpeg, 85, outputFile)
+          val outputFile = File.createTempFile("rendering-", outputMimeType.fileExtension, config.tempDir)
+          imageOperations.saveImageToFile(resized, outputMimeType, 85, outputFile)
         }).andThen { case _ =>
           try arena.close() finally sourceFile.delete()
         }

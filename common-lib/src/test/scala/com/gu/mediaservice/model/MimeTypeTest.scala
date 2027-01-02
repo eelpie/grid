@@ -3,6 +3,7 @@ package com.gu.mediaservice.model
 import org.scalatest.funspec.AnyFunSpec
 import org.scalatest.matchers.should.Matchers
 import play.api.libs.json._
+import play.api.mvc.QueryStringBindable
 
 class MimeTypeTest extends AnyFunSpec with Matchers {
   it("should construct a mime type from a known string") {
@@ -50,5 +51,25 @@ class MimeTypeTest extends AnyFunSpec with Matchers {
 
   it("should raise an UnsupportedMimeTypeException when deserialising an unsupported mime type") {
     an [UnsupportedMimeTypeException] should be thrownBy JsString("audio/mp3").as[MimeType]
+  }
+
+  describe("query string binding") {
+    val binder = implicitly[QueryStringBindable[MimeType]]
+
+    it("should bind a known mime type") {
+      binder.bind("mimeType", Map("mimeType" -> Seq("image/png"))) should be (Some(scala.util.Right(Png)))
+    }
+
+    it("should not bind when the parameter is absent") {
+      binder.bind("mimeType", Map.empty) should be (None)
+    }
+
+    it("should return an error for an unsupported mime type") {
+      binder.bind("mimeType", Map("mimeType" -> Seq("audio/mp3"))) should be (Some(scala.util.Left("Unsupported mime type for parameter mimeType")))
+    }
+
+    it("should unbind to the mime type name") {
+      binder.unbind("mimeType", Avif) should be ("mimeType=image/avif")
+    }
   }
 }

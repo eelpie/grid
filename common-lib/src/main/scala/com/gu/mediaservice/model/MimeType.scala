@@ -2,6 +2,7 @@ package com.gu.mediaservice.model
 
 import com.gu.mediaservice.lib.logging.GridLogging
 import play.api.libs.json._
+import play.api.mvc.QueryStringBindable
 
 class UnsupportedMimeTypeException(val mimeType: String) extends Exception
 
@@ -38,6 +39,12 @@ object MimeType extends GridLogging {
   implicit val reads: Reads[MimeType] = JsPath.read[String].map(MimeType(_))
 
   implicit val writer: Writes[MimeType] = (mimeType: MimeType) => JsString(mimeType.toString)
+
+  implicit val queryStringBindable: QueryStringBindable[MimeType] = new QueryStringBindable.Parsing[MimeType](
+    MimeType(_),
+    _.name,
+    (key, _) => s"Unsupported mime type for parameter $key"
+  )
 }
 
 object Jpeg extends MimeType {
