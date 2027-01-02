@@ -247,8 +247,6 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
     longestSide: Option[Int],
     onBehalfOfPrincipal: Authentication.OnBehalfOfPrincipal
   )(implicit instance: Instance, logMarker: LogMarker): Future[(String, File)] = {
-    implicit val arena: Arena = Arena.ofShared()
-
     for {
       apiImage <- gridClient.getSourceImage(imageId, onBehalfOfPrincipal)
       // Image should always have dimensions, but we want to safely extract the Option
@@ -263,17 +261,20 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
       secureUrl = s3.signUrlTony(imageBucket, key)
       sourceFile <- tempFileFromURL(secureUrl, "cropSource", ".tmp", config.tempDir)
 
-      image <- imageOperations.cropImage(sourceFile, cropSpec.bounds, apiImage.source.orientationMetadata, apiImage.metadata)
-      croppedDimensions = Dimensions(cropSpec.bounds.width, cropSpec.bounds.height)
-      resized <- imageOperations.resize(image, Crops.restrictedMasterCropDimensions(croppedDimensions, longestSide.getOrElse(2000)))  // TODO 4096 and skip if not needed
-
-      outputFile = File.createTempFile("rendering-", Jpeg.fileExtension, config.tempDir)
-      rendering = imageOperations.saveImageToFile(resized, Jpeg, 85, outputFile)
-    } yield {
-      arena.close()
-      sourceFile.delete()
-      (imageId, rendering)
-    }
+      rendering <- {
+        implicit val arena: Arena = Arena.ofShared()
+        (for {
+          image <- imageOperations.cropImage(sourceFile, cropSpec.bounds, apiImage.source.orientationMetadata, apiImage.metadata)
+          croppedDimensions = Dimensions(cropSpec.bounds.width, cropSpec.bounds.height)
+          resized <- imageOperations.resize(image, Crops.restrictedMasterCropDimensions(croppedDimensions, longestSide.getOrElse(2000)))  // TODO 4096 and skip if not needed
+        } yield {
+          val outputFile = File.createTempFile("rendering-", Jpeg.fileExtension, config.tempDir)
+          imageOperations.saveImageToFile(resized, Jpeg, 85, outputFile)
+        }).andThen { case _ =>
+          try arena.close() finally sourceFile.delete()
+        }
+      }
+    } yield (imageId, rendering)
   }
 
   private def mediaApiImageUri(imageId: String)(implicit instance: Instance): String =
