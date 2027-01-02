@@ -7,12 +7,11 @@ import com.gu.mediaservice.lib.aws.{S3, S3Bucket}
 import com.gu.mediaservice.lib.imaging.{ExportResult, ImageOperations}
 import com.gu.mediaservice.lib.logging.{GridLogging, LogMarker, Stopwatch}
 import com.gu.mediaservice.model._
-import lib.Crops.restrictedMasterCropDimensions
+import lib.Crops.{maxMasterCropSize, restrictedMasterCropDimensions}
 
 import java.io.File
 import java.lang.foreign.Arena
 import scala.concurrent.{ExecutionContext, Future}
-import scala.util.Try
 
 case object InvalidImage extends Exception("Invalid image cannot be cropped")
 case object MissingMimeType extends Exception("Missing mimeType from source API")
@@ -125,7 +124,6 @@ class Crops(config: CropperConfig, store: CropStore, imageOperations: ImageOpera
         quality = if (cropType == Png) pngCropQuality else masterCropQuality
 
         // Restrict the dimensions of the master crop in line with CDN recommendations
-        maxMasterCropSize = 4096
         masterCropSize = restrictedMasterCropDimensions(masterCrop.dimensions, maxMasterCropSize)
 
         // Start the master save and the resizes together so they render in parallel
@@ -200,6 +198,9 @@ class Crops(config: CropperConfig, store: CropStore, imageOperations: ImageOpera
 }
 
 object Crops extends GridLogging {
+
+  val maxMasterCropSize: Int = 4096
+
   /**
    * The aim here is to decide whether the crops should be JPEG or PNGs depending on a predicted quality/size trade-off.
    *  - If the image has transparency then it should always be a PNG as the transparency is not available in JPEG

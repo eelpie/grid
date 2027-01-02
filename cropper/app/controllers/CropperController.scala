@@ -266,7 +266,7 @@ class CropperController(auth: Authentication, crops: Crops, store: CropStore, no
         (for {
           image <- imageOperations.cropImage(sourceFile, cropSpec.bounds, apiImage.source.orientationMetadata, apiImage.metadata)
           croppedDimensions = Dimensions(cropSpec.bounds.width, cropSpec.bounds.height)
-          resized <- imageOperations.resize(image, Crops.restrictedMasterCropDimensions(croppedDimensions, longestSide.getOrElse(2000)))  // TODO 4096 and skip if not needed
+          resized <- imageOperations.resize(image, Crops.restrictedMasterCropDimensions(croppedDimensions, longestSide.getOrElse(Crops.maxMasterCropSize)))  // TODO 4096 and skip if not needed
         } yield {
           val outputFile = File.createTempFile("rendering-", Jpeg.fileExtension, config.tempDir)
           imageOperations.saveImageToFile(resized, Jpeg, 85, outputFile)
